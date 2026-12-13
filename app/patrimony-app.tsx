@@ -1076,7 +1076,10 @@ export function PatrimonyApp() {
                 <div className="property-grid">
                   {filteredProperties.map((property) => (
                     <button className="property-card" key={property.id} onClick={() => openEdit("property", property.id)}>
-                      <div className={property.mainPhotoKey ? "property-visual has-photo" : "property-visual"}>{property.mainPhotoKey ? <img src={fileUrl(property.mainPhotoKey)} alt={property.name} /> : <Building2 />}</div>
+                      <div className={property.mainPhotoKey ? "property-visual has-photo" : "property-visual"}>
+                        <Building2 />
+                        {property.mainPhotoKey && <img src={fileUrl(property.mainPhotoKey)} alt="" onError={(event) => (event.currentTarget.style.display = "none")} />}
+                      </div>
                       <div className="property-body">
                         <div className="row-between">
                           <span className="edit-cue">
