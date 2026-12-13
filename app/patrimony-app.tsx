@@ -278,6 +278,8 @@ type PerformanceGoal = {
 };
 type ValueLists = {
   propertyTypes: string[];
+  propertyConditions: string[];
+  energyRatings: string[];
   paymentMethods: string[];
   maintenanceTypes: string[];
   obligationCategories: string[];
@@ -311,6 +313,8 @@ type AppState = {
 
 const DEFAULT_VALUE_LISTS: ValueLists = {
   propertyTypes: ["Apartamento", "Moradia", "Prédio", "Terreno", "Garagem", "Arrecadação", "Estabelecimento", "Outro"],
+  propertyConditions: ["Não avaliado", "Novo", "Reabilitado", "Muito bom", "Bom", "Razoável", "Necessita obras", "Degradado", "Inabitável"],
+  energyRatings: ["Não avaliado", "A+", "A", "B", "B-", "C", "D", "E", "F", "Isento"],
   paymentMethods: ["Transferência bancária", "MB Way", "Débito direto", "Referência Multibanco", "Cartão", "Numerário", "Cheque", "Compensação", "Outro"],
   maintenanceTypes: ["Pedido", "Avaria", "Incidente", "Inspeção", "Manutenção preventiva", "Manutenção corretiva", "Obra", "Melhoria", "Jardinagem", "Segurança", "Canalização", "Esgotos", "Cobertura", "Fachada", "Pintura", "Reparação de sinistro"],
   obligationCategories: ["Renda", "Recibo", "Contrato", "Seguro", "Imposto", "Condomínio", "Inspeção", "Certificado", "Manutenção", "Garantia", "Documento", "Outra"],
@@ -2887,6 +2891,8 @@ function PropertyFilter({ properties, value, onChange, label = "Filtrar por imó
 
 const VALUE_LIST_META: { key: keyof ValueLists; title: string; description: string }[] = [
   { key: "propertyTypes", title: "Tipos de imóvel", description: "Valores disponíveis na ficha dos imóveis." },
+  { key: "propertyConditions", title: "Estados de conservação", description: "Classificação normalizada do estado físico dos imóveis." },
+  { key: "energyRatings", title: "Classes energéticas", description: "Classes do certificado energético e situações em que não existe avaliação." },
   { key: "paymentMethods", title: "Formas de pagamento", description: "Usadas em rendas, impostos, seguros, condomínio e financiamento." },
   { key: "maintenanceTypes", title: "Tipos de intervenção", description: "Classificação dos pedidos de manutenção e obras." },
   { key: "obligationCategories", title: "Categorias de obrigação", description: "Categorias disponíveis nas obrigações manuais." },
@@ -3718,7 +3724,7 @@ function EntityDialog({ kind, editId, prefill, onClose, state, onSave, onDelete 
         permillage: Number(fields.permillage || 0),
         ownershipPeriods: ownershipPeriods.length ? ownershipPeriods : defaultOwnership(),
         yearBuilt: fields.yearBuilt || "",
-        energyRating: fields.energyRating || "",
+        energyRating: fields.energyRating || "Não avaliado",
         housingLicense: fields.housingLicense || "",
         status: previous?.status ?? "livre",
         mainPhotoKey: fields.mainPhotoKey || "",
@@ -3726,7 +3732,7 @@ function EntityDialog({ kind, editId, prefill, onClose, state, onSave, onDelete 
         area: Number(fields.area || 0),
         bedrooms: Number(fields.bedrooms || 0),
         bathrooms: Number(fields.bathrooms || 0),
-        condition: fields.condition || "",
+        condition: fields.condition || "Não avaliado",
         amenities: fields.amenities || "",
         notes: fields.notes || "",
       };
@@ -4213,10 +4219,10 @@ function FormFields({ kind, fields, set, setValue, state, hideLeaseHistory = fal
         <Field label="Área (m²)" type="number" step="0.01" value={fields.area} onChange={set("area")} />
         <Field label="Quartos" type="number" min="0" value={fields.bedrooms} onChange={set("bedrooms")} />
         <Field label="Casas de banho" type="number" min="0" value={fields.bathrooms} onChange={set("bathrooms")} />
-        <Field label="Estado de conservação" value={fields.condition} onChange={set("condition")} />
+        <SelectField label="Estado de conservação" value={fields.condition || "Não avaliado"} onChange={set("condition")} options={withLegacyOption(state.valueLists.propertyConditions, fields.condition)} />
         <Field label="Características e equipamentos" value={fields.amenities} onChange={set("amenities")} placeholder="Varanda, elevador, garagem, aquecimento…" />
         <Field label="Ano de construção" type="number" value={fields.yearBuilt} onChange={set("yearBuilt")} />
-        <Field label="Classificação energética" value={fields.energyRating} onChange={set("energyRating")} />
+        <SelectField label="Classificação energética" value={fields.energyRating || "Não avaliado"} onChange={set("energyRating")} options={withLegacyOption(state.valueLists.energyRatings, fields.energyRating)} />
         <Field label="Licença de habitação" value={fields.housingLicense} onChange={set("housingLicense")} placeholder="Número e/ou referência da licença" />
         <GalleryUploadField value={fields.gallery} onChange={(value) => setValue("gallery", value)} />
         <Field label="Observações" value={fields.notes} onChange={set("notes")} />
@@ -4682,6 +4688,11 @@ function DateField({ label, value, onChange, required = false }: { label: string
     </label>
   );
 }
+function withLegacyOption(values: string[], current?: string) {
+  const options = current && !values.includes(current) ? [current, ...values] : values;
+  return options.map((value) => ({ value, label: value }));
+}
+
 function SelectField({
   label,
   options,
