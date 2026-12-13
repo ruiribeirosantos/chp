@@ -394,6 +394,19 @@ button { cursor: pointer; }
 .tenant-state-summary { display: flex; align-items: center; gap: 10px; margin: 16px 2px 4px; padding: 11px 13px; border: 1px solid #dce5ef; border-radius: 9px; background: #f7f9fc; color: #51667f; font-size: 11px; }
 .tenant-state-summary > span { font-weight: 750; }
 .tenant-state-summary > small { margin-left: auto; color: #8190a3; }
+.related-management-heading { display: flex; align-items: center; justify-content: space-between; gap: 14px; margin: 16px 2px 0; padding: 12px 14px; border: 1px solid #dce5ef; border-radius: 9px; background: #f7f9fc; }
+.related-management-heading > div:first-child { display: grid; gap: 3px; }
+.related-management-heading strong { color: #263d58; font-size: 12px; }
+.related-management-heading small { color: #77899f; font-size: 9px; }
+.document-section { min-height: 100%; }
+.document-upload-actions { display: flex; align-items: center; gap: 8px; }
+.document-upload-actions select { min-width: 180px; height: 34px; padding: 0 9px; border: 1px solid #cfd9e5; border-radius: 7px; background: white; color: #344b65; font-size: 10px; }
+.document-edit-row { display: grid; grid-template-columns: 1fr 1fr 1fr auto; gap: 10px; align-items: end; margin: 10px 2px 0; padding: 13px; border: 1px solid #dce5ef; border-radius: 9px; background: white; }
+.rent-receipts-section { min-height: 100%; }
+.rent-context-filters { display: grid; grid-template-columns: minmax(220px, 1.4fr) repeat(3, minmax(135px, .7fr)); gap: 9px; margin: 10px 2px 4px; padding: 12px; border: 1px solid #dce5ef; border-radius: 9px; background: white; }
+.rent-context-filters label { display: grid; gap: 5px; color: #60738b; font-size: 9px; font-weight: 750; }
+.rent-context-filters input, .rent-context-filters select { width: 100%; height: 34px; padding: 0 9px; border: 1px solid #cfd9e5; border-radius: 7px; background: white; color: #344b65; font-size: 10px; }
+.stacked-row-actions { display: grid; gap: 5px; }
 .related-timeline { padding: 10px 4px; }
 .property-condo-section { display: grid; gap: 14px; padding: 16px 2px; }
 .condo-summary { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
@@ -553,6 +566,11 @@ button { cursor: pointer; }
   .entity-dialog [data-slot="dialog-footer"] { flex-wrap: wrap; }
   .related-records article.related-record-action { align-items: stretch; flex-direction: column; }
   .related-record-action > button { width: 100%; }
+  .related-management-heading { align-items: stretch; flex-direction: column; }
+  .document-upload-actions { align-items: stretch; flex-direction: column; }
+  .document-upload-actions select { width: 100%; }
+  .document-edit-row { grid-template-columns: 1fr; }
+  .rent-context-filters { grid-template-columns: 1fr; }
   .dialog-delete { width: 100%; margin-right: 0; }
   .summary-strip { grid-template-columns: 1fr; }.summary-strip > div { border-right: 0; border-bottom: 1px solid #e5eae7; }
   .firebase-login section { padding: 42px 24px; border-radius: 28px; }.firebase-login p { font-size: 15px; }.google-login strong { font-size: 16px; }
