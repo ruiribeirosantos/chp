@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import { ArrowDownRight, Bell, Building2, CalendarDays, ChartNoAxesCombined, ChevronRight, CircleAlert, ClipboardCheck, ContactRound, Download, FileSpreadsheet, FileText, Home, Landmark, Lightbulb, LogOut, Menu, PackageCheck, PanelLeftClose, PanelLeftOpen, Pencil, Plus, Printer, ReceiptText, Search, ShieldCheck, Sparkles, Target, Trash2, Upload, Users, Wrench, X } from "lucide-react";
+import { ArrowDownRight, Bell, Building2, CalendarDays, ChartNoAxesCombined, ChevronRight, CircleAlert, ClipboardCheck, ContactRound, Download, FileSpreadsheet, FileText, Home, Landmark, Lightbulb, LogOut, Menu, PackageCheck, PanelLeftClose, PanelLeftOpen, Pencil, Plus, Printer, ReceiptText, Search, Settings, ShieldCheck, Sparkles, Target, Trash2, Upload, Users, Wrench, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
@@ -11,7 +11,7 @@ import { doc, getDoc, serverTimestamp, setDoc } from "firebase/firestore";
 import { getDownloadURL, ref, uploadBytes } from "firebase/storage";
 import { firebaseAuth, firebaseStorage, firestore, googleProvider } from "./firebase";
 
-type View = "painel" | "desempenho" | "imoveis" | "inquilinos" | "contratos" | "conta" | "encargos" | "obrigacoes" | "manutencao" | "inventario" | "contactos" | "documentos" | "calendario";
+type View = "painel" | "desempenho" | "imoveis" | "inquilinos" | "contratos" | "conta" | "encargos" | "obrigacoes" | "manutencao" | "inventario" | "contactos" | "documentos" | "calendario" | "configuracao";
 type DialogKind = "property" | "tenant" | "lease" | "movement" | "tax" | "insurance" | "condo" | "obligation" | "maintenance" | "inventory" | "contact" | "financing" | "financingPayment" | "goal";
 type OwnershipPeriod = {
   id: string;
@@ -64,6 +64,17 @@ type Tenant = {
   whatsapp?: string;
   notes?: string;
 };
+type LeaseStatus = "ativo" | "rascunho" | "terminado" | "cancelado";
+type LeaseEvent = {
+  id: string;
+  date: string;
+  type: string;
+  title: string;
+  description: string;
+  channel: string;
+  counterparty: string;
+  reference: string;
+};
 type Lease = {
   id: string;
   propertyId: string;
@@ -84,7 +95,8 @@ type Lease = {
   stampDutyDate?: string;
   stampDutyReference?: string;
   notes: string;
-  status: "ativo" | "rascunho";
+  status: LeaseStatus;
+  history: LeaseEvent[];
 };
 type Movement = {
   id: string;
@@ -262,6 +274,16 @@ type PerformanceGoal = {
   endDate: string;
   notes: string;
 };
+type ValueLists = {
+  propertyTypes: string[];
+  paymentMethods: string[];
+  maintenanceTypes: string[];
+  obligationCategories: string[];
+  contactRelations: string[];
+  inventoryCategories: string[];
+  contractEventTypes: string[];
+  communicationChannels: string[];
+};
 type AppState = {
   properties: Property[];
   tenants: Tenant[];
@@ -281,6 +303,18 @@ type AppState = {
   financingPayments: FinancingPayment[];
   performanceGoals: PerformanceGoal[];
   rentLedgerStartDate?: string;
+  valueLists: ValueLists;
+};
+
+const DEFAULT_VALUE_LISTS: ValueLists = {
+  propertyTypes: ["Apartamento", "Moradia", "Prédio", "Terreno", "Garagem", "Arrecadação", "Estabelecimento", "Outro"],
+  paymentMethods: ["Transferência bancária", "MB Way", "Débito direto", "Referência Multibanco", "Cartão", "Numerário", "Cheque", "Compensação", "Outro"],
+  maintenanceTypes: ["Pedido", "Avaria", "Incidente", "Inspeção", "Manutenção preventiva", "Manutenção corretiva", "Obra", "Melhoria", "Jardinagem", "Segurança", "Canalização", "Esgotos", "Cobertura", "Fachada", "Pintura", "Reparação de sinistro"],
+  obligationCategories: ["Renda", "Recibo", "Contrato", "Seguro", "Imposto", "Condomínio", "Inspeção", "Certificado", "Manutenção", "Garantia", "Documento", "Outra"],
+  contactRelations: ["Administrador de condomínio", "Advogado", "Banco", "Contabilista", "Empreiteiro", "Fornecedor", "Mediador", "Seguradora", "Técnico", "Outro"],
+  inventoryCategories: ["Eletrodoméstico", "Eletrónica", "Mobiliário", "Equipamento", "Decoração", "Segurança", "Outro"],
+  contractEventTypes: ["Adenda", "Alteração contratual", "Comunicação", "Incumprimento", "Renovação", "Atualização de renda", "Ocorrência", "Nota relevante"],
+  communicationChannels: ["Email", "Carta registada", "Carta simples", "Telefone", "Presencial", "WhatsApp", "Portal das Finanças", "Outro"],
 };
 
 const EMPTY: AppState = {
@@ -302,8 +336,8 @@ const EMPTY: AppState = {
   financingPayments: [],
   performanceGoals: [],
   rentLedgerStartDate: "",
+  valueLists: DEFAULT_VALUE_LISTS,
 };
-const PAYMENT_METHODS = ["Transferência bancária", "MB Way", "Débito direto", "Referência Multibanco", "Cartão", "Numerário", "Cheque", "Compensação", "Outro"];
 type NavItem = { id: View; label: string; icon: typeof Home };
 const NAV_GROUPS: { label: string; items: NavItem[] }[] = [
   {
@@ -337,6 +371,7 @@ const NAV_GROUPS: { label: string; items: NavItem[] }[] = [
       { id: "obrigacoes", label: "Obrigações", icon: ClipboardCheck },
       { id: "documentos", label: "Documentos", icon: ShieldCheck },
       { id: "calendario", label: "Calendário", icon: CalendarDays },
+      { id: "configuracao", label: "Configuração", icon: Settings },
     ],
   },
 ];
@@ -359,6 +394,9 @@ const dateFromInput = (value: string) => {
   return candidate.getFullYear() === Number(year) && candidate.getMonth() + 1 === Number(month) && candidate.getDate() === Number(day) ? `${year}-${month}-${day}` : value;
 };
 const uid = (prefix: string) => `${prefix}-${Date.now()}-${Math.random().toString(16).slice(2)}`;
+const todayIso = () => new Date().toISOString().slice(0, 10);
+const leaseStatusAt = (lease: Pick<Lease, "status" | "end">, referenceDate = todayIso()): LeaseStatus => (lease.status === "ativo" && Boolean(lease.end) && lease.end < referenceDate ? "terminado" : lease.status);
+const leaseStatusLabel: Record<LeaseStatus, string> = { ativo: "Ativo", rascunho: "Rascunho", terminado: "Terminado", cancelado: "Cancelado" };
 const fileUrl = (key: string) => (key.startsWith("http://") || key.startsWith("https://") ? key : `/api/documents?key=${encodeURIComponent(key)}`);
 const exportVCard = (contact: Contact) => {
   const content = [`BEGIN:VCARD`, `VERSION:3.0`, `FN:${contact.name}`, contact.phone ? `TEL;TYPE=CELL:${contact.phone}` : "", contact.email ? `EMAIL:${contact.email}` : "", contact.address ? `ADR:;;${contact.address};;;;` : "", contact.relation ? `NOTE:${contact.relation}` : "", `END:VCARD`].filter(Boolean).join("\r\n");
@@ -381,6 +419,10 @@ const normaliseState = (raw: Partial<AppState> | null): AppState => {
   const merged = { ...EMPTY, ...(raw ?? {}) };
   return {
     ...merged,
+    valueLists: {
+      ...DEFAULT_VALUE_LISTS,
+      ...(merged.valueLists ?? {}),
+    },
     properties: merged.properties.map((item) => ({
       ...item,
       gallery: item.gallery ?? [],
@@ -398,11 +440,13 @@ const normaliseState = (raw: Partial<AppState> | null): AppState => {
     })),
     leases: merged.leases.map((item) => ({
       ...item,
+      status: leaseStatusAt({ status: (["ativo", "rascunho", "terminado", "cancelado"].includes(item.status) ? item.status : "ativo") as LeaseStatus, end: item.end ?? "" }),
       tenantIds: item.tenantIds?.length ? item.tenantIds : item.tenantId ? [item.tenantId] : [],
       stampDutyStatus: item.stampDutyStatus ?? "pendente",
       stampDutyAmount: item.stampDutyAmount ?? 0,
       stampDutyDate: item.stampDutyDate ?? "",
       stampDutyReference: item.stampDutyReference ?? "",
+      history: item.history ?? [],
     })),
     movements: merged.movements.map((item) => ({
       ...item,
@@ -1133,7 +1177,7 @@ export function PatrimonyApp() {
                       Pendente
                     </span>
                   ),
-                  <Status key={`${lease.id}-status`} active={lease.status === "ativo"} yes="Ativo" no="Rascunho" />,
+                  <span key={`${lease.id}-status`} className={`status lease-${leaseStatusAt(lease)}`}>{leaseStatusLabel[leaseStatusAt(lease)]}</span>,
                   <EditButton key={lease.id} onClick={() => openEdit("lease", lease.id)} />,
                 ])}
                 empty="Ainda não existem contratos."
@@ -1208,6 +1252,7 @@ export function PatrimonyApp() {
           )}
           {view === "documentos" && <DocumentsView state={filteredState} propertyName={propertyName} inputRef={documentRef} uploadDocument={uploadDocument} query={query} setQuery={setQuery} />}
           {view === "calendario" && <CalendarView state={filteredState} propertyName={propertyName} query={query} setQuery={setQuery} />}
+          {view === "configuracao" && <SettingsView lists={state.valueLists} onChange={(valueLists) => patch({ valueLists })} />}
         </section>
       </main>
       <EntityDialog
@@ -2252,7 +2297,7 @@ function ReceiptsView({ state, sourceState, patch, propertyName, openNew, openEd
         ["Campo", "Formato e regra"],
         ["Datas", "DD/MM/AAAA"],
         ["Período da renda", "MM/AAAA"],
-        ["Tipo de pagamento", PAYMENT_METHODS.join(", ")],
+        ["Tipo de pagamento", state.valueLists.paymentMethods.join(", ")],
         ["Estado do recibo", "Emitido, Anulado ou Por emitir"],
         ["Nº de recibo", "Obrigatório apenas quando o estado do recibo é Emitido"],
         ["Valor pago (€)", "Preencher com 0,00 quando ainda não existe pagamento"],
@@ -2822,6 +2867,61 @@ function PropertyFilter({ properties, value, onChange, label = "Filtrar por imó
         ))}
       </select>
     </label>
+  );
+}
+
+const VALUE_LIST_META: { key: keyof ValueLists; title: string; description: string }[] = [
+  { key: "propertyTypes", title: "Tipos de imóvel", description: "Valores disponíveis na ficha dos imóveis." },
+  { key: "paymentMethods", title: "Formas de pagamento", description: "Usadas em rendas, impostos, seguros, condomínio e financiamento." },
+  { key: "maintenanceTypes", title: "Tipos de intervenção", description: "Classificação dos pedidos de manutenção e obras." },
+  { key: "obligationCategories", title: "Categorias de obrigação", description: "Categorias disponíveis nas obrigações manuais." },
+  { key: "contactRelations", title: "Relações de contacto", description: "Funções e relações dos contactos associados." },
+  { key: "inventoryCategories", title: "Categorias de inventário", description: "Classificação dos bens e equipamentos." },
+  { key: "contractEventTypes", title: "Eventos do contrato", description: "Tipos de adenda, alteração, comunicação e ocorrência contratual." },
+  { key: "communicationChannels", title: "Canais de comunicação", description: "Canais usados no histórico e nas comunicações dos contratos." },
+];
+
+function SettingsView({ lists, onChange }: { lists: ValueLists; onChange: (lists: ValueLists) => void }) {
+  const update = (key: keyof ValueLists, values: string[]) => onChange({ ...lists, [key]: values });
+  return (
+    <>
+      <div className="page-heading">
+        <div>
+          <span className="eyebrow">Administração</span>
+          <h2>Configuração</h2>
+          <p>Parametrize as listas de valores utilizadas nos formulários da aplicação.</p>
+        </div>
+      </div>
+      <div className="settings-grid">
+        {VALUE_LIST_META.map((item) => (
+          <ValueListEditor key={item.key} title={item.title} description={item.description} values={lists[item.key]} onChange={(values) => update(item.key, values)} />
+        ))}
+      </div>
+    </>
+  );
+}
+
+function ValueListEditor({ title, description, values, onChange }: { title: string; description: string; values: string[]; onChange: (values: string[]) => void }) {
+  const [draft, setDraft] = useState("");
+  const add = () => {
+    const value = draft.trim();
+    if (!value || values.some((item) => item.toLocaleLowerCase("pt-PT") === value.toLocaleLowerCase("pt-PT"))) return;
+    onChange([...values, value]);
+    setDraft("");
+  };
+  return (
+    <section className="settings-card">
+      <header><div><h3>{title}</h3><p>{description}</p></div><span>{values.length}</span></header>
+      <div className="value-list">
+        {values.map((value) => (
+          <div key={value}><span>{value}</span><button type="button" aria-label={`Remover ${value}`} onClick={() => onChange(values.filter((item) => item !== value))}><X /></button></div>
+        ))}
+      </div>
+      <div className="value-list-add">
+        <input value={draft} onChange={(event) => setDraft(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter") { event.preventDefault(); add(); } }} placeholder="Novo valor" />
+        <Button type="button" size="sm" onClick={add} disabled={!draft.trim()}><Plus />Adicionar</Button>
+      </div>
+    </section>
   );
 }
 
@@ -3420,6 +3520,7 @@ function initialFields(kind: DialogKind | null, editId: string | null, state: Ap
           stampDutyDate: item.stampDutyDate ?? "",
           stampDutyReference: item.stampDutyReference ?? "",
           stampDutyStatus: item.stampDutyStatus ?? "pendente",
+          history: JSON.stringify(item.history ?? []),
         }
       : {};
   }
@@ -3655,7 +3756,8 @@ function EntityDialog({ kind, editId, prefill, onClose, state, onSave, onDelete 
         stampDutyDate: fields.stampDutyDate || "",
         stampDutyReference: fields.stampDutyReference || "",
         notes: fields.notes || "",
-        status: fields.status === "rascunho" ? "rascunho" : "ativo",
+        status: leaseStatusAt({ status: (["ativo", "rascunho", "terminado", "cancelado"].includes(fields.status) ? fields.status : "ativo") as LeaseStatus, end: fields.end || "" }),
+        history: JSON.parse(fields.history || "[]") as LeaseEvent[],
       };
       onSave({ leases: upsert(state.leases, record, editId) });
     }
@@ -3871,9 +3973,13 @@ function EntityDialog({ kind, editId, prefill, onClose, state, onSave, onDelete 
               <DialogTitle>{kind ? `${editId ? "Ficha e edição —" : "Novo"} ${titles[kind]}` : "Novo registo"}</DialogTitle>
               <DialogDescription>{editId ? "Consulte todos os dados e altere os campos necessários." : "O registo pertence apenas à aplicação de gestão patrimonial."}</DialogDescription>
             </DialogHeader>
-            <div className="form-grid">
-              <FormFields kind={kind} fields={fields} set={set} setValue={setValue} state={state} />
-            </div>
+            {editId && (kind === "lease" || kind === "property" || kind === "tenant") ? (
+              <EntityTabbedContent kind={kind} editId={editId} fields={fields} set={set} setValue={setValue} state={state} />
+            ) : (
+              <div className="form-grid">
+                <FormFields kind={kind} fields={fields} set={set} setValue={setValue} state={state} />
+              </div>
+            )}
             {fields._originLabel && <div className="record-origin-note">{fields._originLabel}</div>}
             <DialogFooter>
               {editId && (
@@ -3913,7 +4019,51 @@ function EntityDialog({ kind, editId, prefill, onClose, state, onSave, onDelete 
   );
 }
 
-function FormFields({ kind, fields, set, setValue, state }: { kind: DialogKind | null; fields: Record<string, string>; set: (name: string) => (event: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) => void; setValue: (name: string, value: string) => void; state: AppState }) {
+function EntityTabbedContent({ kind, editId, fields, set, setValue, state }: { kind: "lease" | "property" | "tenant"; editId: string; fields: Record<string, string>; set: (name: string) => (event: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) => void; setValue: (name: string, value: string) => void; state: AppState }) {
+  const lease = kind === "lease" ? state.leases.find((item) => item.id === editId) : undefined;
+  const property = kind === "property" ? state.properties.find((item) => item.id === editId) : lease ? state.properties.find((item) => item.id === lease.propertyId) : undefined;
+  const tenant = kind === "tenant" ? state.tenants.find((item) => item.id === editId) : undefined;
+  const relatedLeases = kind === "property" ? state.leases.filter((item) => item.propertyId === editId) : kind === "tenant" ? state.leases.filter((item) => (item.tenantIds ?? [item.tenantId]).includes(editId)) : lease ? [lease] : [];
+  const relatedLeaseIds = new Set(relatedLeases.map((item) => item.id));
+  const relatedPropertyIds = new Set(kind === "property" ? [editId] : kind === "tenant" ? relatedLeases.map((item) => item.propertyId) : lease ? [lease.propertyId] : []);
+  const relatedTenants = kind === "property" ? Array.from(new Set(relatedLeases.flatMap((item) => item.tenantIds ?? [item.tenantId]))).map((id) => state.tenants.find((item) => item.id === id)).filter(Boolean) as Tenant[] : lease ? (lease.tenantIds ?? [lease.tenantId]).map((id) => state.tenants.find((item) => item.id === id)).filter(Boolean) as Tenant[] : tenant ? [tenant] : [];
+  const obligations = state.obligations.filter((item) => (item.leaseId && relatedLeaseIds.has(item.leaseId)) || relatedPropertyIds.has(item.propertyId));
+  const documents = state.documents.filter((item) => Boolean(item.propertyId) && relatedPropertyIds.has(item.propertyId!));
+  const events = relatedLeases.flatMap((item) => (item.history ?? []).map((event) => ({ ...event, leaseId: item.id, leaseLabel: item.portalContractNumber || item.id }))).sort((a, b) => b.date.localeCompare(a.date));
+  const generalLabel = kind === "tenant" ? "Dados pessoais" : "Dados gerais";
+  return (
+    <Tabs defaultValue="geral" className="entity-tabs">
+      <TabsList className="entity-tabs-list">
+        <TabsTrigger value="geral">{generalLabel}</TabsTrigger>
+        {kind !== "tenant" && <TabsTrigger value="inquilinos">Inquilinos</TabsTrigger>}
+        {kind !== "lease" && <TabsTrigger value="contratos">Contratos</TabsTrigger>}
+        <TabsTrigger value="historico">{kind === "lease" ? "Histórico e comunicações" : "Histórico"}</TabsTrigger>
+        <TabsTrigger value="obrigacoes">Obrigações</TabsTrigger>
+        <TabsTrigger value="documentos">Documentos</TabsTrigger>
+      </TabsList>
+      <TabsContent value="geral"><div className="form-grid"><FormFields kind={kind} fields={fields} set={set} setValue={setValue} state={state} hideLeaseHistory /></div></TabsContent>
+      {kind !== "tenant" && <TabsContent value="inquilinos"><RelatedRecords empty="Não existem inquilinos associados." items={relatedTenants.map((item) => ({ id: item.id, title: item.name, meta: [item.taxId, item.email, item.mobile || item.phone].filter(Boolean).join(" · ") }))} /></TabsContent>}
+      {kind !== "lease" && <TabsContent value="contratos"><RelatedRecords empty="Não existem contratos associados." items={relatedLeases.map((item) => ({ id: item.id, title: `${item.portalContractNumber || "Contrato sem número"} · ${leaseStatusLabel[leaseStatusAt(item)]}`, meta: `${shortDate(item.start)} a ${shortDate(item.end)} · ${money(item.rent)}` }))} /></TabsContent>}
+      <TabsContent value="historico">
+        {kind === "lease" ? <div className="form-grid"><LeaseHistoryField value={fields.history} eventTypes={state.valueLists.contractEventTypes} channels={state.valueLists.communicationChannels} onChange={(value) => setValue("history", value)} /></div> : <HistoryList events={events} />}
+      </TabsContent>
+      <TabsContent value="obrigacoes"><RelatedRecords empty="Não existem obrigações associadas." items={obligations.map((item) => ({ id: item.id, title: item.title, meta: `${shortDate(item.dueDate)} · ${item.category} · ${item.status}` }))} /></TabsContent>
+      <TabsContent value="documentos"><RelatedRecords empty="Não existem documentos associados aos imóveis desta ficha." items={documents.map((item) => ({ id: item.id, title: item.name, meta: `${item.type || "Ficheiro"} · ${new Date(item.createdAt).toLocaleDateString("pt-PT")}`, href: fileUrl(item.key) }))} /></TabsContent>
+    </Tabs>
+  );
+}
+
+function RelatedRecords({ items, empty }: { items: { id: string; title: string; meta: string; href?: string }[]; empty: string }) {
+  if (!items.length) return <div className="related-empty">{empty}</div>;
+  return <div className="related-records">{items.map((item) => <article key={item.id}><div>{item.href ? <a href={item.href}>{item.title}</a> : <strong>{item.title}</strong>}<small>{item.meta || "—"}</small></div></article>)}</div>;
+}
+
+function HistoryList({ events }: { events: (LeaseEvent & { leaseId: string; leaseLabel: string })[] }) {
+  if (!events.length) return <div className="related-empty">Ainda não existem registos no histórico.</div>;
+  return <div className="lease-timeline related-timeline">{events.map((item) => <article key={`${item.leaseId}-${item.id}`}><div className="timeline-date"><strong>{shortDate(item.date)}</strong><span>{item.type}</span></div><div className="timeline-content"><strong>{item.title}</strong>{item.description && <p>{item.description}</p>}<small>{[item.leaseLabel, item.channel, item.counterparty, item.reference].filter(Boolean).join(" · ")}</small></div></article>)}</div>;
+}
+
+function FormFields({ kind, fields, set, setValue, state, hideLeaseHistory = false }: { kind: DialogKind | null; fields: Record<string, string>; set: (name: string) => (event: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) => void; setValue: (name: string, value: string) => void; state: AppState; hideLeaseHistory?: boolean }) {
   const property = (
     <SelectField
       label="Imóvel"
@@ -3945,7 +4095,7 @@ function FormFields({ kind, fields, set, setValue, state }: { kind: DialogKind |
         <Field label="Valor devido (€)" type="number" step="0.01" value={fields.amount} onChange={set("amount")} required />
         <Field label="Valor pago (€)" type="number" step="0.01" value={fields.paidAmount} onChange={set("paidAmount")} />
         <Field label="Data de pagamento" type="date" value={fields.paymentDate} onChange={set("paymentDate")} />
-        <PaymentMethodField value={fields.paymentMethod} onChange={set("paymentMethod")} />
+        <PaymentMethodField methods={state.valueLists.paymentMethods} value={fields.paymentMethod} onChange={set("paymentMethod")} />
         <SelectField
           label="Estado do recibo"
           value={fields.receiptStatus ?? "nao_emitido"}
@@ -3973,7 +4123,7 @@ function FormFields({ kind, fields, set, setValue, state }: { kind: DialogKind |
         <Field label="Código postal" value={fields.postalCode} onChange={set("postalCode")} />
         <Field label="Localidade" value={fields.locality} onChange={set("locality")} />
         <Field label="Freguesia" value={fields.parish} onChange={set("parish")} />
-        <Field label="Tipo" value={fields.type} onChange={set("type")} />
+        <SelectField label="Tipo" value={fields.type} onChange={set("type")} options={state.valueLists.propertyTypes.map((value) => ({ value, label: value }))} />
         <Field label="Fração" value={fields.fraction} onChange={set("fraction")} />
         <Field label="Referência do imóvel nas Finanças" value={fields.fiscalReference} onChange={set("fiscalReference")} placeholder="Referência matricial" />
         <Field label="Prédio / grupo de repartição" value={fields.buildingGroup} onChange={set("buildingGroup")} placeholder="Ex.: edifício ou morada" />
@@ -4031,8 +4181,11 @@ function FormFields({ kind, fields, set, setValue, state }: { kind: DialogKind |
           options={[
             { value: "ativo", label: "Ativo" },
             { value: "rascunho", label: "Rascunho" },
+            { value: "terminado", label: "Terminado" },
+            { value: "cancelado", label: "Cancelado" },
           ]}
         />
+        {fields.status === "ativo" && fields.end && fields.end < todayIso() && <small className="record-origin-note">A data de termo já foi ultrapassada. Ao guardar, o contrato será marcado automaticamente como Terminado.</small>}
         <Field label="Data de início" type="date" value={fields.start} onChange={set("start")} required />
         <Field label="Data de termo" type="date" value={fields.end} onChange={set("end")} />
         <Field label="Data de renovação" type="date" value={fields.renewalDate} onChange={set("renewalDate")} />
@@ -4056,6 +4209,12 @@ function FormFields({ kind, fields, set, setValue, state }: { kind: DialogKind |
         <Field label="Data de pagamento" type="date" value={fields.stampDutyDate} onChange={set("stampDutyDate")} />
         <Field label="Referência / comprovativo" value={fields.stampDutyReference} onChange={set("stampDutyReference")} />
         <Field label="Observações" value={fields.notes} onChange={set("notes")} />
+        {!hideLeaseHistory && <LeaseHistoryField
+          value={fields.history}
+          eventTypes={state.valueLists.contractEventTypes}
+          channels={state.valueLists.communicationChannels}
+          onChange={(value) => setValue("history", value)}
+        />}
       </>
     );
   if (kind === "tax")
@@ -4067,7 +4226,7 @@ function FormFields({ kind, fields, set, setValue, state }: { kind: DialogKind |
         <Field label="Período" value={fields.period} onChange={set("period")} required />
         <Field label="Data-limite" type="date" value={fields.dueDate} onChange={set("dueDate")} required />
         <Field label="Valor (€)" type="number" step="0.01" value={fields.amount} onChange={set("amount")} required />
-        <PaymentMethodField value={fields.paymentType} onChange={set("paymentType")} />
+        <PaymentMethodField methods={state.valueLists.paymentMethods} value={fields.paymentType} onChange={set("paymentType")} />
         <YesNo label="Pago?" value={fields.paid} onChange={set("paid")} />
         <Field label="Data de pagamento" type="date" value={fields.paymentDate} onChange={set("paymentDate")} />
         <Field label="Observações" value={fields.notes} onChange={set("notes")} />
@@ -4083,7 +4242,7 @@ function FormFields({ kind, fields, set, setValue, state }: { kind: DialogKind |
         <Field label="Data de início" type="date" value={fields.startDate} onChange={set("startDate")} />
         <Field label="Data de renovação" type="date" value={fields.renewalDate} onChange={set("renewalDate")} required />
         <Field label="Prémio (€)" type="number" step="0.01" value={fields.premium} onChange={set("premium")} required />
-        <PaymentMethodField value={fields.paymentType} onChange={set("paymentType")} />
+        <PaymentMethodField methods={state.valueLists.paymentMethods} value={fields.paymentType} onChange={set("paymentType")} />
         <YesNo label="Pago?" value={fields.paid} onChange={set("paid")} />
         <Field label="Data de pagamento" type="date" value={fields.paymentDate} onChange={set("paymentDate")} />
         <Field label="Observações" value={fields.notes} onChange={set("notes")} />
@@ -4109,7 +4268,7 @@ function FormFields({ kind, fields, set, setValue, state }: { kind: DialogKind |
         {fields.allocationMode === "permilagem" && <Field label="Prédio / grupo de repartição" value={fields.buildingGroup} onChange={set("buildingGroup")} placeholder="Igual ao registado nas frações" required />}
         <Field label="Valor (€)" type="number" step="0.01" value={fields.amount} onChange={set("amount")} required />
         <DateField label="Data-limite" value={fields.dueDate} onChange={(value) => setValue("dueDate", value)} />
-        <PaymentMethodField value={fields.paymentType} onChange={set("paymentType")} />
+        <PaymentMethodField methods={state.valueLists.paymentMethods} value={fields.paymentType} onChange={set("paymentType")} />
         <YesNo label="Pago?" value={fields.paid} onChange={set("paid")} />
         <DateField label="Data de pagamento" value={fields.paymentDate} onChange={(value) => setValue("paymentDate", value)} />
         <Field label="Observações" value={fields.notes} onChange={set("notes")} />
@@ -4129,7 +4288,7 @@ function FormFields({ kind, fields, set, setValue, state }: { kind: DialogKind |
             label: `${state.properties.find((item) => item.id === lease.propertyId)?.name ?? "Imóvel"} · ${state.tenants.find((item) => item.id === lease.tenantId)?.name ?? "Inquilino"}`,
           }))}
         />
-        <SelectField label="Categoria" value={fields.category ?? "Outra"} onChange={set("category")} options={["Renda", "Recibo", "Contrato", "Seguro", "Imposto", "Condomínio", "Inspeção", "Certificado", "Manutenção", "Garantia", "Documento", "Outra"].map((value) => ({ value, label: value }))} />
+        <SelectField label="Categoria" value={fields.category ?? "Outra"} onChange={set("category")} options={state.valueLists.obligationCategories.map((value) => ({ value, label: value }))} />
         <Field label="Obrigação" value={fields.title} onChange={set("title")} required />
         <Field label="Fundamento" value={fields.basis} onChange={set("basis")} placeholder="Contrato, apólice, regra interna…" />
         <Field label="Data-limite" type="date" value={fields.dueDate} onChange={set("dueDate")} required />
@@ -4166,7 +4325,7 @@ function FormFields({ kind, fields, set, setValue, state }: { kind: DialogKind |
     return (
       <>
         {property}
-        <SelectField label="Tipo de intervenção" value={fields.type ?? "Manutenção corretiva"} onChange={set("type")} options={["Pedido", "Avaria", "Incidente", "Inspeção", "Manutenção preventiva", "Manutenção corretiva", "Obra", "Melhoria", "Jardinagem", "Segurança", "Elevadores", "Portões e acessos", "Intercomunicadores", "Equipamentos comuns", "Canalização", "Esgotos", "Cobertura", "Fachada", "Pintura", "Obra de conservação", "Obra de reparação", "Obra de beneficiação", "Obra urgente", "Reparação de sinistro"].map((value) => ({ value, label: value }))} />
+        <SelectField label="Tipo de intervenção" value={fields.type ?? "Manutenção corretiva"} onChange={set("type")} options={state.valueLists.maintenanceTypes.map((value) => ({ value, label: value }))} />
         <Field label="Intervenção" value={fields.title} onChange={set("title")} required />
         <Field label="Descrição" value={fields.description} onChange={set("description")} />
         <SelectField
@@ -4212,7 +4371,7 @@ function FormFields({ kind, fields, set, setValue, state }: { kind: DialogKind |
         <Field label="Data de execução" type="date" value={fields.executedDate} onChange={set("executedDate")} />
         <Field label="Custo previsto (€)" type="number" step="0.01" value={fields.expectedCost} onChange={set("expectedCost")} />
         <Field label="Custo real (€)" type="number" step="0.01" value={fields.actualCost} onChange={set("actualCost")} />
-        <PaymentMethodField value={fields.paymentType} onChange={set("paymentType")} />
+        <PaymentMethodField methods={state.valueLists.paymentMethods} value={fields.paymentType} onChange={set("paymentType")} />
         <Field label="Garantia até" type="date" value={fields.warrantyUntil} onChange={set("warrantyUntil")} />
         <Field label="Impacto no inquilino" value={fields.tenantImpact} onChange={set("tenantImpact")} />
         <Field label="Observações" value={fields.notes} onChange={set("notes")} />
@@ -4224,7 +4383,7 @@ function FormFields({ kind, fields, set, setValue, state }: { kind: DialogKind |
         {property}
         <PhotoUploadField label="Fotografia do item" value={fields.photoKey} onChange={(value) => setValue("photoKey", value)} />
         <Field label="Divisão" value={fields.room} onChange={set("room")} />
-        <Field label="Categoria" value={fields.category} onChange={set("category")} />
+        <SelectField label="Categoria" value={fields.category} onChange={set("category")} options={state.valueLists.inventoryCategories.map((value) => ({ value, label: value }))} />
         <Field label="Item" value={fields.item} onChange={set("item")} required />
         <Field label="Marca" value={fields.brand} onChange={set("brand")} />
         <Field label="Modelo" value={fields.model} onChange={set("model")} />
@@ -4243,7 +4402,7 @@ function FormFields({ kind, fields, set, setValue, state }: { kind: DialogKind |
       <>
         {property}
         <Field label="Nome" value={fields.name} onChange={set("name")} required />
-        <Field label="Relação / função" value={fields.relation} onChange={set("relation")} required />
+        <SelectField label="Relação / função" value={fields.relation} onChange={set("relation")} options={state.valueLists.contactRelations.map((value) => ({ value, label: value }))} required />
         <Field label="Morada" value={fields.address} onChange={set("address")} />
         <Field label="Telefone" value={fields.phone} onChange={set("phone")} />
         <Field label="Email" type="email" value={fields.email} onChange={set("email")} />
@@ -4362,6 +4521,46 @@ function OwnershipPeriodsField({ value, onChange }: { value?: string; onChange: 
   );
 }
 
+function LeaseHistoryField({ value, eventTypes, channels, onChange }: { value?: string; eventTypes: string[]; channels: string[]; onChange: (value: string) => void }) {
+  const events = useMemo(() => {
+    try { return (JSON.parse(value || "[]") as LeaseEvent[]).sort((a, b) => b.date.localeCompare(a.date)); }
+    catch { return []; }
+  }, [value]);
+  const [draft, setDraft] = useState<Omit<LeaseEvent, "id">>({ date: todayIso(), type: eventTypes[0] ?? "Nota relevante", title: "", description: "", channel: "", counterparty: "", reference: "" });
+  const updateDraft = (key: keyof Omit<LeaseEvent, "id">, next: string) => setDraft((current) => ({ ...current, [key]: next }));
+  const add = () => {
+    if (!draft.date || !draft.type || !draft.title.trim()) return;
+    const next: LeaseEvent = { id: uid("evento-contrato"), ...draft, title: draft.title.trim(), description: draft.description.trim(), counterparty: draft.counterparty.trim(), reference: draft.reference.trim() };
+    onChange(JSON.stringify([next, ...events]));
+    setDraft({ date: todayIso(), type: eventTypes[0] ?? "Nota relevante", title: "", description: "", channel: "", counterparty: "", reference: "" });
+  };
+  return (
+    <fieldset className="lease-history-field">
+      <legend>Histórico do contrato</legend>
+      <p className="field-help">Registe adendas, alterações, comunicações e factos relevantes. Os registos ficam ordenados cronologicamente.</p>
+      <div className="lease-event-form">
+        <DateField label="Data" value={draft.date} onChange={(next) => updateDraft("date", next)} required />
+        <SelectField label="Tipo de registo" value={draft.type} onChange={(event) => updateDraft("type", event.target.value)} options={eventTypes.map((item) => ({ value: item, label: item }))} />
+        <Field label="Assunto" value={draft.title} onChange={(event) => updateDraft("title", event.target.value)} placeholder="Ex.: Adenda à duração do contrato" />
+        <SelectField label="Canal" value={draft.channel} onChange={(event) => updateDraft("channel", event.target.value)} options={channels.map((item) => ({ value: item, label: item }))} />
+        <Field label="Interlocutor / destinatário" value={draft.counterparty} onChange={(event) => updateDraft("counterparty", event.target.value)} />
+        <Field label="Referência documental" value={draft.reference} onChange={(event) => updateDraft("reference", event.target.value)} placeholder="Documento, email ou referência" />
+        <label className="lease-event-description">Descrição<textarea value={draft.description} onChange={(event) => updateDraft("description", event.target.value)} rows={3} /></label>
+        <Button type="button" onClick={add} disabled={!draft.date || !draft.type || !draft.title.trim()}><Plus />Adicionar ao histórico</Button>
+      </div>
+      <div className="lease-timeline">
+        {events.length ? events.map((item) => (
+          <article key={item.id}>
+            <div className="timeline-date"><strong>{shortDate(item.date)}</strong><span>{item.type}</span></div>
+            <div className="timeline-content"><strong>{item.title}</strong>{item.description && <p>{item.description}</p>}<small>{[item.channel, item.counterparty, item.reference].filter(Boolean).join(" · ")}</small></div>
+            <button type="button" aria-label={`Eliminar ${item.title}`} onClick={() => onChange(JSON.stringify(events.filter((event) => event.id !== item.id)))}><Trash2 /></button>
+          </article>
+        )) : <p className="empty-mini">Ainda não existem registos no histórico deste contrato.</p>}
+      </div>
+    </fieldset>
+  );
+}
+
 function Field({ label, ...props }: React.InputHTMLAttributes<HTMLInputElement> & { label: string }) {
   if (props.type === "date") {
     return <DateField label={label} value={String(props.value ?? "")} required={Boolean(props.required)} onChange={(value) => props.onChange?.({ target: { value } } as React.ChangeEvent<HTMLInputElement>)} />;
@@ -4373,8 +4572,8 @@ function Field({ label, ...props }: React.InputHTMLAttributes<HTMLInputElement> 
     </label>
   );
 }
-function PaymentMethodField({ value, onChange }: { value?: string; onChange: (event: React.ChangeEvent<HTMLSelectElement>) => void }) {
-  const options = [...(value && !PAYMENT_METHODS.includes(value) ? [value] : []), ...PAYMENT_METHODS].map((method) => ({ value: method, label: method }));
+function PaymentMethodField({ methods, value, onChange }: { methods: string[]; value?: string; onChange: (event: React.ChangeEvent<HTMLSelectElement>) => void }) {
+  const options = [...(value && !methods.includes(value) ? [value] : []), ...methods].map((method) => ({ value: method, label: method }));
   return <SelectField label="Tipo de pagamento" value={value} onChange={onChange} options={options} />;
 }
 function DateField({ label, value, onChange, required = false }: { label: string; value?: string; onChange: (value: string) => void; required?: boolean }) {
