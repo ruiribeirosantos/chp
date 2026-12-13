@@ -157,6 +157,8 @@ type Condo = {
   paid: boolean;
   allocationMode?: "directa" | "permilagem";
   buildingGroup?: string;
+  frequency?: "mensal" | "trimestral" | "semestral" | "anual" | "pontual";
+  referencePeriod?: string;
   notes: string;
 };
 type Inventory = {
@@ -283,6 +285,7 @@ type ValueLists = {
   inventoryCategories: string[];
   contractEventTypes: string[];
   communicationChannels: string[];
+  condoExpenseTypes: string[];
 };
 type AppState = {
   properties: Property[];
@@ -315,7 +318,15 @@ const DEFAULT_VALUE_LISTS: ValueLists = {
   inventoryCategories: ["Eletrodoméstico", "Eletrónica", "Mobiliário", "Equipamento", "Decoração", "Segurança", "Outro"],
   contractEventTypes: ["Adenda", "Alteração contratual", "Comunicação", "Incumprimento", "Renovação", "Atualização de renda", "Ocorrência", "Nota relevante"],
   communicationChannels: ["Email", "Carta registada", "Carta simples", "Telefone", "Presencial", "WhatsApp", "Portal das Finanças", "Outro"],
+  condoExpenseTypes: ["Quota ordinária", "Quota extraordinária", "Fundo comum de reserva", "Limpeza", "Água", "Eletricidade", "Gestão do condomínio", "Seguro do condomínio", "Obras", "Reparação", "Acerto de contas", "Outro"],
 };
+const CONDO_FREQUENCIES = [
+  { value: "mensal", label: "Mensal" },
+  { value: "trimestral", label: "Trimestral" },
+  { value: "semestral", label: "Semestral" },
+  { value: "anual", label: "Anual" },
+  { value: "pontual", label: "Pontual" },
+];
 
 const EMPTY: AppState = {
   properties: [],
@@ -464,6 +475,8 @@ const normaliseState = (raw: Partial<AppState> | null): AppState => {
       allocationMode: item.allocationMode ?? "directa",
       buildingGroup: item.buildingGroup ?? "",
       paymentDate: item.paymentDate ?? "",
+      frequency: item.frequency ?? "pontual",
+      referencePeriod: item.referencePeriod ?? "",
     })),
     taxes: merged.taxes.map((item) => ({
       ...item,
@@ -2830,12 +2843,14 @@ function Charges({ state, propertyName, open, openEdit, toggle, query, setQuery 
         <TabsContent value="condominio">
           <ModuleBlock action="Nova despesa" onAction={() => open("condo")}>
             <DataTable
-              headers={["Imóvel", "Tipo", "Âmbito", "Imputação", "Vencimento", "Valor", "Pagamento", "Ações"]}
+              headers={["Imóvel", "Tipo", "Periodicidade", "Período", "Âmbito", "Imputação", "Vencimento", "Valor", "Pagamento", "Ações"]}
               rows={state.condominiums
                 .filter((item) => matches(item.propertyId))
                 .map((item) => [
                   propertyName(item.propertyId),
                   item.expenseType,
+                  CONDO_FREQUENCIES.find((option) => option.value === (item.frequency ?? "pontual"))?.label ?? "Pontual",
+                  item.referencePeriod || "—",
                   item.scope,
                   item.allocationMode === "permilagem" ? `Permilagem · ${item.buildingGroup || "grupo por indicar"}` : "Direta",
                   shortDate(item.dueDate),
@@ -2879,6 +2894,7 @@ const VALUE_LIST_META: { key: keyof ValueLists; title: string; description: stri
   { key: "inventoryCategories", title: "Categorias de inventário", description: "Classificação dos bens e equipamentos." },
   { key: "contractEventTypes", title: "Eventos do contrato", description: "Tipos de adenda, alteração, comunicação e ocorrência contratual." },
   { key: "communicationChannels", title: "Canais de comunicação", description: "Canais usados no histórico e nas comunicações dos contratos." },
+  { key: "condoExpenseTypes", title: "Tipos de encargos de condomínio", description: "Quotas, limpeza, obras e restantes despesas disponíveis nas fichas dos imóveis." },
 ];
 
 function SettingsView({ lists, onChange }: { lists: ValueLists; onChange: (lists: ValueLists) => void }) {
@@ -3478,6 +3494,7 @@ function initialFields(kind: DialogKind | null, editId: string | null, state: Ap
           condition: item.condition ?? "",
           amenities: item.amenities ?? "",
           notes: item.notes ?? "",
+          relatedCondominiums: JSON.stringify(state.condominiums.filter((record) => record.propertyId === item.id)),
         }
       : {};
   }
@@ -3576,6 +3593,8 @@ function initialFields(kind: DialogKind | null, editId: string | null, state: Ap
           paymentDate: item.paymentDate ?? "",
           allocationMode: item.allocationMode ?? "directa",
           buildingGroup: item.buildingGroup ?? "",
+          frequency: item.frequency ?? "pontual",
+          referencePeriod: item.referencePeriod ?? "",
           amount: String(item.amount),
           paid: item.paid ? "sim" : "nao",
         }
@@ -3711,7 +3730,11 @@ function EntityDialog({ kind, editId, prefill, onClose, state, onSave, onDelete 
         amenities: fields.amenities || "",
         notes: fields.notes || "",
       };
-      onSave({ properties: upsert(state.properties, record, editId) });
+      const propertyCondominiums = editId ? (JSON.parse(fields.relatedCondominiums || "[]") as Condo[]) : [];
+      onSave({
+        properties: upsert(state.properties, record, editId),
+        condominiums: editId ? [...state.condominiums.filter((item) => item.propertyId !== editId), ...propertyCondominiums] : state.condominiums,
+      });
     }
     if (kind === "tenant") {
       const record: Tenant = {
@@ -3834,6 +3857,8 @@ function EntityDialog({ kind, editId, prefill, onClose, state, onSave, onDelete 
         paid: fields.paid === "sim",
         allocationMode: fields.allocationMode === "permilagem" ? "permilagem" : "directa",
         buildingGroup: fields.buildingGroup || "",
+        frequency: (["mensal", "trimestral", "semestral", "anual", "pontual"].includes(fields.frequency) ? fields.frequency : "pontual") as Condo["frequency"],
+        referencePeriod: fields.referencePeriod || "",
         notes: fields.notes || "",
       };
       onSave({ condominiums: upsert(state.condominiums, record, editId) });
@@ -4037,6 +4062,7 @@ function EntityTabbedContent({ kind, editId, fields, set, setValue, state }: { k
         <TabsTrigger value="geral">{generalLabel}</TabsTrigger>
         {kind !== "tenant" && <TabsTrigger value="inquilinos">Inquilinos</TabsTrigger>}
         {kind !== "lease" && <TabsTrigger value="contratos">Contratos</TabsTrigger>}
+        {kind === "property" && <TabsTrigger value="condominio">Condomínio</TabsTrigger>}
         <TabsTrigger value="historico">{kind === "lease" ? "Histórico e comunicações" : "Histórico"}</TabsTrigger>
         <TabsTrigger value="obrigacoes">Obrigações</TabsTrigger>
         <TabsTrigger value="documentos">Documentos</TabsTrigger>
@@ -4044,12 +4070,68 @@ function EntityTabbedContent({ kind, editId, fields, set, setValue, state }: { k
       <TabsContent value="geral"><div className="form-grid"><FormFields kind={kind} fields={fields} set={set} setValue={setValue} state={state} hideLeaseHistory /></div></TabsContent>
       {kind !== "tenant" && <TabsContent value="inquilinos"><RelatedRecords empty="Não existem inquilinos associados." items={relatedTenants.map((item) => ({ id: item.id, title: item.name, meta: [item.taxId, item.email, item.mobile || item.phone].filter(Boolean).join(" · ") }))} /></TabsContent>}
       {kind !== "lease" && <TabsContent value="contratos"><RelatedRecords empty="Não existem contratos associados." items={relatedLeases.map((item) => ({ id: item.id, title: `${item.portalContractNumber || "Contrato sem número"} · ${leaseStatusLabel[leaseStatusAt(item)]}`, meta: `${shortDate(item.start)} a ${shortDate(item.end)} · ${money(item.rent)}` }))} /></TabsContent>}
+      {kind === "property" && <TabsContent value="condominio"><PropertyCondoSection propertyId={editId} value={fields.relatedCondominiums} expenseTypes={state.valueLists.condoExpenseTypes} paymentMethods={state.valueLists.paymentMethods} onChange={(value) => setValue("relatedCondominiums", value)} /></TabsContent>}
       <TabsContent value="historico">
         {kind === "lease" ? <div className="form-grid"><LeaseHistoryField value={fields.history} eventTypes={state.valueLists.contractEventTypes} channels={state.valueLists.communicationChannels} onChange={(value) => setValue("history", value)} /></div> : <HistoryList events={events} />}
       </TabsContent>
       <TabsContent value="obrigacoes"><RelatedRecords empty="Não existem obrigações associadas." items={obligations.map((item) => ({ id: item.id, title: item.title, meta: `${shortDate(item.dueDate)} · ${item.category} · ${item.status}` }))} /></TabsContent>
       <TabsContent value="documentos"><RelatedRecords empty="Não existem documentos associados aos imóveis desta ficha." items={documents.map((item) => ({ id: item.id, title: item.name, meta: `${item.type || "Ficheiro"} · ${new Date(item.createdAt).toLocaleDateString("pt-PT")}`, href: fileUrl(item.key) }))} /></TabsContent>
     </Tabs>
+  );
+}
+
+function PropertyCondoSection({ propertyId, value, expenseTypes, paymentMethods, onChange }: { propertyId: string; value?: string; expenseTypes: string[]; paymentMethods: string[]; onChange: (value: string) => void }) {
+  const records = useMemo(() => {
+    try { return JSON.parse(value || "[]") as Condo[]; }
+    catch { return []; }
+  }, [value]);
+  const emptyDraft = () => ({ id: "", expenseType: expenseTypes[0] ?? "Quota ordinária", scope: "", frequency: "mensal", referencePeriod: "", amount: "", dueDate: "", paymentType: "", paid: "nao", paymentDate: "", notes: "" });
+  const [draft, setDraft] = useState<Record<string, string>>(emptyDraft);
+  const setDraftValue = (key: string, next: string) => setDraft((current) => ({ ...current, [key]: next }));
+  const persist = (next: Condo[]) => onChange(JSON.stringify(next));
+  const save = () => {
+    if (!draft.expenseType || !draft.amount) return;
+    const record: Condo = {
+      id: draft.id || uid("condominio"), propertyId, expenseType: draft.expenseType, scope: draft.scope || "", amount: Number(draft.amount), dueDate: draft.dueDate || "", paymentDate: draft.paymentDate || "", paymentType: draft.paymentType || "", paid: draft.paid === "sim", allocationMode: "directa", buildingGroup: "", frequency: draft.frequency as Condo["frequency"], referencePeriod: draft.referencePeriod || "", notes: draft.notes || "",
+    };
+    persist(draft.id ? records.map((item) => item.id === draft.id ? record : item) : [...records, record]);
+    setDraft(emptyDraft());
+  };
+  const edit = (item: Condo) => setDraft({ id: item.id, expenseType: item.expenseType, scope: item.scope, frequency: item.frequency ?? "pontual", referencePeriod: item.referencePeriod ?? "", amount: String(item.amount), dueDate: item.dueDate, paymentType: item.paymentType, paid: item.paid ? "sim" : "nao", paymentDate: item.paymentDate ?? "", notes: item.notes });
+  const pending = records.filter((item) => !item.paid).reduce((sum, item) => sum + item.amount, 0);
+  const paid = records.filter((item) => item.paid).reduce((sum, item) => sum + item.amount, 0);
+  const frequencyLabel = Object.fromEntries(CONDO_FREQUENCIES.map((item) => [item.value, item.label]));
+  return (
+    <div className="property-condo-section">
+      <div className="condo-summary"><span><small>Pendente</small><strong>{money(pending)}</strong></span><span><small>Pago</small><strong>{money(paid)}</strong></span><span><small>Registos</small><strong>{records.length}</strong></span></div>
+      <section className="condo-entry-form">
+        <h3>{draft.id ? "Editar encargo" : "Registar encargo de condomínio"}</h3>
+        <div className="form-grid">
+          <SelectField label="Tipo" value={draft.expenseType} onChange={(event) => setDraftValue("expenseType", event.target.value)} options={expenseTypes.map((item) => ({ value: item, label: item }))} />
+          <SelectField label="Periodicidade" value={draft.frequency} onChange={(event) => setDraftValue("frequency", event.target.value)} options={CONDO_FREQUENCIES} />
+          <Field label="Descrição / âmbito" value={draft.scope} onChange={(event) => setDraftValue("scope", event.target.value)} placeholder="Ex.: limpeza das partes comuns" />
+          <Field label="Período de referência" value={draft.referencePeriod} onChange={(event) => setDraftValue("referencePeriod", event.target.value)} placeholder="Ex.: Janeiro 2027" />
+          <Field label="Valor (€)" type="number" min="0" step="0.01" value={draft.amount} onChange={(event) => setDraftValue("amount", event.target.value)} required />
+          <DateField label="Data-limite" value={draft.dueDate} onChange={(next) => setDraftValue("dueDate", next)} />
+          <PaymentMethodField methods={paymentMethods} value={draft.paymentType} onChange={(event) => setDraftValue("paymentType", event.target.value)} />
+          <YesNo label="Pago?" value={draft.paid} onChange={(event) => setDraftValue("paid", event.target.value)} />
+          {draft.paid === "sim" && <DateField label="Data de pagamento" value={draft.paymentDate} onChange={(next) => setDraftValue("paymentDate", next)} />}
+          <Field label="Observações" value={draft.notes} onChange={(event) => setDraftValue("notes", event.target.value)} />
+        </div>
+        <div className="condo-form-actions">{draft.id && <Button type="button" variant="outline" onClick={() => setDraft(emptyDraft())}>Cancelar edição</Button>}<Button type="button" onClick={save} disabled={!draft.expenseType || !draft.amount}><Plus />{draft.id ? "Guardar alteração" : "Adicionar encargo"}</Button></div>
+      </section>
+      <div className="condo-records">
+        {records.length ? records.slice().sort((a, b) => (a.dueDate || "9999").localeCompare(b.dueDate || "9999")).map((item) => (
+          <article key={item.id}>
+            <div><strong>{item.expenseType}</strong><span>{[frequencyLabel[item.frequency ?? "pontual"], item.referencePeriod, item.scope].filter(Boolean).join(" · ")}</span><small>{item.dueDate ? `Vence em ${shortDate(item.dueDate)}` : "Sem data-limite"}</small></div>
+            <strong>{money(item.amount)}</strong>
+            <button type="button" className="status-button" onClick={() => persist(records.map((record) => record.id === item.id ? { ...record, paid: !record.paid, paymentDate: !record.paid ? record.paymentDate || todayIso() : "" } : record))}><Status active={item.paid} yes="Pago" no="Pendente" /></button>
+            <Button type="button" size="sm" variant="outline" onClick={() => edit(item)}><Pencil />Editar</Button>
+            <Button type="button" size="sm" variant="outline" className="delete-button" onClick={() => persist(records.filter((record) => record.id !== item.id))}><Trash2 /></Button>
+          </article>
+        )) : <div className="related-empty">Ainda não existem encargos de condomínio associados a este imóvel.</div>}
+      </div>
+    </div>
   );
 }
 
@@ -4249,7 +4331,7 @@ function FormFields({ kind, fields, set, setValue, state, hideLeaseHistory = fal
       </>
     );
   if (kind === "condo") {
-    const expenseTypes = ["Quota ordinária", "Quota extraordinária", "Fundo comum de reserva", "Água", "Eletricidade", "Gás", "Limpeza", "Gestão do condomínio", "Resíduos", "Seguro do condomínio", "Seguro das partes comuns", "Franquia de sinistro", "Serviços jurídicos", "Contabilidade", "Taxas, licenças e certificações", "Acerto de contas", "Dívida anterior", "Reembolso", "Crédito ou estorno", "Outro"];
+    const expenseTypes = state.valueLists.condoExpenseTypes;
     const options = [...new Set([...(fields.expenseType && !expenseTypes.includes(fields.expenseType) ? [fields.expenseType] : []), ...expenseTypes])].map((value) => ({ value, label: value }));
     return (
       <>
@@ -4266,6 +4348,8 @@ function FormFields({ kind, fields, set, setValue, state, hideLeaseHistory = fal
           ]}
         />
         {fields.allocationMode === "permilagem" && <Field label="Prédio / grupo de repartição" value={fields.buildingGroup} onChange={set("buildingGroup")} placeholder="Igual ao registado nas frações" required />}
+        <SelectField label="Periodicidade" value={fields.frequency ?? "pontual"} onChange={set("frequency")} options={CONDO_FREQUENCIES} />
+        <Field label="Período de referência" value={fields.referencePeriod} onChange={set("referencePeriod")} placeholder="Ex.: Janeiro 2027 ou 1.º trimestre 2027" />
         <Field label="Valor (€)" type="number" step="0.01" value={fields.amount} onChange={set("amount")} required />
         <DateField label="Data-limite" value={fields.dueDate} onChange={(value) => setValue("dueDate", value)} />
         <PaymentMethodField methods={state.valueLists.paymentMethods} value={fields.paymentType} onChange={set("paymentType")} />
