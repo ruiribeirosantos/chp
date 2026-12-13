@@ -412,6 +412,8 @@ const uid = (prefix: string) => `${prefix}-${Date.now()}-${Math.random().toStrin
 const todayIso = () => new Date().toISOString().slice(0, 10);
 const leaseStatusAt = (lease: Pick<Lease, "status" | "end">, referenceDate = todayIso()): LeaseStatus => (lease.status === "ativo" && Boolean(lease.end) && lease.end < referenceDate ? "terminado" : lease.status);
 const leaseStatusLabel: Record<LeaseStatus, string> = { ativo: "Ativo", rascunho: "Rascunho", terminado: "Terminado", cancelado: "Cancelado" };
+const tenantStatusAt = (tenantId: string, leases: Lease[], referenceDate = todayIso()) => leases.some((lease) => (lease.tenantIds ?? [lease.tenantId]).includes(tenantId) && leaseStatusAt(lease, referenceDate) === "ativo" && (!lease.start || lease.start <= referenceDate)) ? "ativo" : "inativo";
+const tenantStatusLabel = { ativo: "Ativo", inativo: "Inativo" } as const;
 const fileUrl = (key: string) => (key.startsWith("http://") || key.startsWith("https://") ? key : `/api/documents?key=${encodeURIComponent(key)}`);
 const exportVCard = (contact: Contact) => {
   const content = [`BEGIN:VCARD`, `VERSION:3.0`, `FN:${contact.name}`, contact.phone ? `TEL;TYPE=CELL:${contact.phone}` : "", contact.email ? `EMAIL:${contact.email}` : "", contact.address ? `ADR:;;${contact.address};;;;` : "", contact.relation ? `NOTE:${contact.relation}` : "", `END:VCARD`].filter(Boolean).join("\r\n");
@@ -1169,7 +1171,7 @@ export function PatrimonyApp() {
           )}
           {view === "inquilinos" && (
             <ListPage title="Inquilinos" subtitle="Particulares e empresas associados aos contratos" action="Novo inquilino" onAction={() => openNew("tenant")} query={query} setQuery={setQuery}>
-              <DataTable headers={["Nome", "Tipo", "NIF", "Nascimento", "WhatsApp", "Email", "Ações"]} rows={filteredState.tenants.map((tenant) => [tenant.name, tenant.entityType, tenant.taxId || "—", shortDate(tenant.birthDate), tenant.whatsapp || tenant.mobile || "—", tenant.email || "—", <EditButton key={tenant.id} onClick={() => openEdit("tenant", tenant.id)} />])} empty="Ainda não existem inquilinos." />
+              <DataTable headers={["Nome", "Estado", "Tipo", "NIF", "Nascimento", "WhatsApp", "Email", "Ações"]} rows={filteredState.tenants.map((tenant) => { const status = tenantStatusAt(tenant.id, state.leases); return [tenant.name, <span key={`${tenant.id}-status`} className={`status tenant-${status}`}>{tenantStatusLabel[status]}</span>, tenant.entityType, tenant.taxId || "—", shortDate(tenant.birthDate), tenant.whatsapp || tenant.mobile || "—", tenant.email || "—", <EditButton key={tenant.id} onClick={() => openEdit("tenant", tenant.id)} />]; })} empty="Ainda não existem inquilinos." />
             </ListPage>
           )}
           {view === "contratos" && (
@@ -1278,6 +1280,7 @@ export function PatrimonyApp() {
         editId={editId}
         prefill={dialogPrefill}
         onClose={closeDialog}
+        onOpenRecord={openEdit}
         state={state}
         onSave={(next) => {
           patch(next);
@@ -3677,7 +3680,7 @@ function initialFields(kind: DialogKind | null, editId: string | null, state: Ap
   return {};
 }
 
-function EntityDialog({ kind, editId, prefill, onClose, state, onSave, onDelete }: { kind: DialogKind | null; editId: string | null; prefill: Record<string, string>; onClose: () => void; state: AppState; onSave: (next: Partial<AppState>) => void; onDelete: (kind: DialogKind, id: string) => void }) {
+function EntityDialog({ kind, editId, prefill, onClose, onOpenRecord, state, onSave, onDelete }: { kind: DialogKind | null; editId: string | null; prefill: Record<string, string>; onClose: () => void; onOpenRecord: (kind: DialogKind, id: string, prefill?: Record<string, string>) => void; state: AppState; onSave: (next: Partial<AppState>) => void; onDelete: (kind: DialogKind, id: string) => void }) {
   const [fields, setFields] = useState<Record<string, string>>(() => ({
     ...initialFields(kind, editId, state),
     ...prefill,
@@ -4005,7 +4008,7 @@ function EntityDialog({ kind, editId, prefill, onClose, state, onSave, onDelete 
               <DialogDescription>{editId ? "Consulte todos os dados e altere os campos necessários." : "O registo pertence apenas à aplicação de gestão patrimonial."}</DialogDescription>
             </DialogHeader>
             {editId && (kind === "lease" || kind === "property" || kind === "tenant") ? (
-              <EntityTabbedContent kind={kind} editId={editId} fields={fields} set={set} setValue={setValue} state={state} />
+              <EntityTabbedContent kind={kind} editId={editId} fields={fields} set={set} setValue={setValue} state={state} onOpenRecord={onOpenRecord} />
             ) : (
               <div className="form-grid">
                 <FormFields kind={kind} fields={fields} set={set} setValue={setValue} state={state} />
@@ -4050,7 +4053,7 @@ function EntityDialog({ kind, editId, prefill, onClose, state, onSave, onDelete 
   );
 }
 
-function EntityTabbedContent({ kind, editId, fields, set, setValue, state }: { kind: "lease" | "property" | "tenant"; editId: string; fields: Record<string, string>; set: (name: string) => (event: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) => void; setValue: (name: string, value: string) => void; state: AppState }) {
+function EntityTabbedContent({ kind, editId, fields, set, setValue, state, onOpenRecord }: { kind: "lease" | "property" | "tenant"; editId: string; fields: Record<string, string>; set: (name: string) => (event: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) => void; setValue: (name: string, value: string) => void; state: AppState; onOpenRecord: (kind: DialogKind, id: string, prefill?: Record<string, string>) => void }) {
   const lease = kind === "lease" ? state.leases.find((item) => item.id === editId) : undefined;
   const property = kind === "property" ? state.properties.find((item) => item.id === editId) : lease ? state.properties.find((item) => item.id === lease.propertyId) : undefined;
   const tenant = kind === "tenant" ? state.tenants.find((item) => item.id === editId) : undefined;
@@ -4073,14 +4076,15 @@ function EntityTabbedContent({ kind, editId, fields, set, setValue, state }: { k
         <TabsTrigger value="obrigacoes">Obrigações</TabsTrigger>
         <TabsTrigger value="documentos">Documentos</TabsTrigger>
       </TabsList>
-      <TabsContent value="geral"><div className="form-grid"><FormFields kind={kind} fields={fields} set={set} setValue={setValue} state={state} hideLeaseHistory /></div></TabsContent>
-      {kind !== "tenant" && <TabsContent value="inquilinos"><RelatedRecords empty="Não existem inquilinos associados." items={relatedTenants.map((item) => ({ id: item.id, title: item.name, meta: [item.taxId, item.email, item.mobile || item.phone].filter(Boolean).join(" · ") }))} /></TabsContent>}
-      {kind !== "lease" && <TabsContent value="contratos"><RelatedRecords empty="Não existem contratos associados." items={relatedLeases.map((item) => ({ id: item.id, title: `${item.portalContractNumber || "Contrato sem número"} · ${leaseStatusLabel[leaseStatusAt(item)]}`, meta: `${shortDate(item.start)} a ${shortDate(item.end)} · ${money(item.rent)}` }))} /></TabsContent>}
+      <TabsContent value="geral">{kind === "tenant" && <div className="tenant-state-summary"><span>Estado atual do inquilino</span><strong className={`status tenant-${tenantStatusAt(editId, state.leases)}`}>{tenantStatusLabel[tenantStatusAt(editId, state.leases)]}</strong><small>Calculado automaticamente pelos contratos em vigor.</small></div>}<div className="form-grid"><FormFields kind={kind} fields={fields} set={set} setValue={setValue} state={state} hideLeaseHistory /></div></TabsContent>
+      {kind !== "tenant" && <TabsContent value="inquilinos"><RelatedRecords empty="Não existem inquilinos associados." actionLabel="Abrir ficha do inquilino" onOpen={(id) => onOpenRecord("tenant", id)} items={relatedTenants.map((item) => ({ id: item.id, title: `${item.name} · ${tenantStatusLabel[tenantStatusAt(item.id, state.leases)]}`, meta: [item.taxId, item.email, item.mobile || item.phone].filter(Boolean).join(" · ") }))} /></TabsContent>}
+      {kind !== "lease" && <TabsContent value="contratos"><RelatedRecords empty="Não existem contratos associados." actionLabel="Abrir contrato" onOpen={(id) => onOpenRecord("lease", id)} items={relatedLeases.map((item) => ({ id: item.id, title: `${item.portalContractNumber || "Contrato sem número"} · ${leaseStatusLabel[leaseStatusAt(item)]}`, meta: `${shortDate(item.start)} a ${shortDate(item.end)} · ${money(item.rent)}` }))} /></TabsContent>}
       {kind === "property" && <TabsContent value="condominio"><PropertyCondoSection propertyId={editId} value={fields.relatedCondominiums} expenseTypes={state.valueLists.condoExpenseTypes} paymentMethods={state.valueLists.paymentMethods} onChange={(value) => setValue("relatedCondominiums", value)} /></TabsContent>}
       <TabsContent value="historico">
+        <div className="tab-explanation">Registo temporal de adendas, alterações contratuais, comunicações, renovações, ocorrências e notas relevantes dos contratos associados.</div>
         {kind === "lease" ? <div className="form-grid"><LeaseHistoryField value={fields.history} eventTypes={state.valueLists.contractEventTypes} channels={state.valueLists.communicationChannels} onChange={(value) => setValue("history", value)} /></div> : <HistoryList events={events} />}
       </TabsContent>
-      <TabsContent value="obrigacoes"><RelatedRecords empty="Não existem obrigações associadas." items={obligations.map((item) => ({ id: item.id, title: item.title, meta: `${shortDate(item.dueDate)} · ${item.category} · ${item.status}` }))} /></TabsContent>
+      <TabsContent value="obrigacoes"><div className="tab-explanation">Obrigações registadas para este imóvel ou contrato, incluindo prazo, categoria e estado. Os alertas automáticos continuam disponíveis no calendário e no módulo de Obrigações.</div><RelatedRecords empty="Não existem obrigações associadas." items={obligations.map((item) => ({ id: item.id, title: item.title, meta: `${shortDate(item.dueDate)} · ${item.category} · ${item.status}` }))} /></TabsContent>
       <TabsContent value="documentos"><RelatedRecords empty="Não existem documentos associados aos imóveis desta ficha." items={documents.map((item) => ({ id: item.id, title: item.name, meta: `${item.type || "Ficheiro"} · ${new Date(item.createdAt).toLocaleDateString("pt-PT")}`, href: fileUrl(item.key) }))} /></TabsContent>
     </Tabs>
   );
@@ -4141,9 +4145,9 @@ function PropertyCondoSection({ propertyId, value, expenseTypes, paymentMethods,
   );
 }
 
-function RelatedRecords({ items, empty }: { items: { id: string; title: string; meta: string; href?: string }[]; empty: string }) {
+function RelatedRecords({ items, empty, onOpen, actionLabel = "Abrir ficha" }: { items: { id: string; title: string; meta: string; href?: string }[]; empty: string; onOpen?: (id: string) => void; actionLabel?: string }) {
   if (!items.length) return <div className="related-empty">{empty}</div>;
-  return <div className="related-records">{items.map((item) => <article key={item.id}><div>{item.href ? <a href={item.href}>{item.title}</a> : <strong>{item.title}</strong>}<small>{item.meta || "—"}</small></div></article>)}</div>;
+  return <div className="related-records">{items.map((item) => <article key={item.id} className={onOpen ? "related-record-action" : undefined}><div>{item.href ? <a href={item.href}>{item.title}</a> : <strong>{item.title}</strong>}<small>{item.meta || "—"}</small></div>{onOpen && <Button type="button" size="sm" variant="outline" onClick={() => onOpen(item.id)}><Pencil />{actionLabel}</Button>}</article>)}</div>;
 }
 
 function HistoryList({ events }: { events: (LeaseEvent & { leaseId: string; leaseLabel: string })[] }) {
