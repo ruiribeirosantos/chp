@@ -3715,10 +3715,14 @@ function initialFields(kind: DialogKind | null, editId: string | null, state: Ap
 }
 
 function EntityDialog({ kind, editId, prefill, onClose, onOpenRecord, onCreateRecord, onRemoveRelated, onUploadDocument, onUpdateDocument, onDeleteDocument, state, onSave, onDelete }: { kind: DialogKind | null; editId: string | null; prefill: Record<string, string>; onClose: () => void; onOpenRecord: (kind: DialogKind, id: string, prefill?: Record<string, string>) => void; onCreateRecord: (kind: DialogKind, prefill?: Record<string, string>) => void; onRemoveRelated: (kind: "obligation" | "tax" | "insurance" | "movement", id: string) => void; onUploadDocument: (file?: File, propertyId?: string, tenantId?: string, leaseId?: string) => Promise<void>; onUpdateDocument: (id: string, values: Pick<DocumentItem, "name" | "type" | "propertyId">) => void; onDeleteDocument: (id: string) => Promise<void>; state: AppState; onSave: (next: Partial<AppState>) => void; onDelete: (kind: DialogKind, id: string) => void }) {
-  const [fields, setFields] = useState<Record<string, string>>(() => ({
-    ...initialFields(kind, editId, state),
-    ...prefill,
-  }));
+  const [fields, setFields] = useState<Record<string, string>>(() => {
+    const initial = { ...initialFields(kind, editId, state), ...prefill };
+    if (kind === "movement" && initial.leaseId && !initial.amount) {
+      const lease = state.leases.find((item) => item.id === initial.leaseId);
+      if (lease) initial.amount = String(lease.rent);
+    }
+    return initial;
+  });
   const [confirmDelete, setConfirmDelete] = useState(false);
   const set = (name: string) => (event: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) => setFields((current) => ({ ...current, [name]: event.target.value }));
   const setValue = (name: string, value: string) => setFields((current) => ({ ...current, [name]: value }));
@@ -3832,6 +3836,40 @@ function EntityDialog({ kind, editId, prefill, onClose, onOpenRecord, onCreateRe
       const amount = Number(fields.amount);
       const receiptStatus = (fields.receiptStatus || "nao_emitido") as Movement["receiptStatus"];
       const lease = state.leases.find((x) => x.id === fields.leaseId);
+      if (!editId && fields.registrationMode === "batch") {
+        const start = fields.batchStart;
+        const end = fields.batchEnd;
+        const fail = (message: string) => setFields((current) => ({ ...current, _validationError: message }));
+        if (!lease) { fail("Selecione o contrato."); return; }
+        if (!start || !end || start > end) { fail("Indique um intervalo de datas válido."); return; }
+        const firstMonth = new Date(`${start.slice(0, 7)}-01T00:00:00Z`);
+        const lastMonth = new Date(`${end.slice(0, 7)}-01T00:00:00Z`);
+        const monthCount = (lastMonth.getUTCFullYear() - firstMonth.getUTCFullYear()) * 12 + lastMonth.getUTCMonth() - firstMonth.getUTCMonth() + 1;
+        if (monthCount > 120) { fail("O registo em bloco está limitado a 120 meses por operação."); return; }
+        const periods = Array.from({ length: monthCount }, (_, index) => {
+          const date = new Date(Date.UTC(firstMonth.getUTCFullYear(), firstMonth.getUTCMonth() + index, 1));
+          return `${date.getUTCFullYear()}-${String(date.getUTCMonth() + 1).padStart(2, "0")}`;
+        });
+        const duplicates = periods.filter((period) => state.movements.some((item) => item.leaseId === lease.id && item.kind === "receita" && periodKey(item.period || item.dueDate) === period));
+        if (duplicates.length) { fail(`Já existem registos para: ${duplicates.map((period) => `${period.slice(5)}/${period.slice(0, 4)}`).join(", ")}. Edite-os individualmente antes de criar o bloco.`); return; }
+        const monthlyAmount = amount || lease.rent;
+        if (monthlyAmount <= 0) { fail("Indique um valor mensal devido superior a zero."); return; }
+        const records: Movement[] = periods.map((period) => {
+          const [year, month] = period.split("-").map(Number);
+          const suffix = `${year}${String(month).padStart(2, "0")}`;
+          return {
+            id: uid("mov"), propertyId: lease.propertyId, leaseId: lease.id,
+            dueDate: dateForMonth(year, month - 1, lease.rentDueDay || Number(lease.start?.slice(8, 10)) || 1),
+            description: fields.description || "Renda", period: `${String(month).padStart(2, "0")}/${year}`,
+            amount: monthlyAmount, paidAmount, paymentDate: fields.paymentDate || "", kind: "receita",
+            receipt: receiptStatus === "emitido", paid: paidAmount >= monthlyAmount, receiptStatus,
+            receiptNumber: fields.receiptNumber ? `${fields.receiptNumber}-${suffix}` : "", receiptDate: fields.receiptDate || "",
+            paymentMethod: fields.paymentMethod || "", source: "manual", notes: fields.notes || "",
+          };
+        });
+        onSave({ movements: [...state.movements, ...records] });
+        return;
+      }
       const record: Movement = {
         id: editId ?? uid("mov"),
         propertyId: lease?.propertyId || fields.propertyId,
@@ -4045,7 +4083,7 @@ function EntityDialog({ kind, editId, prefill, onClose, onOpenRecord, onCreateRe
               <EntityTabbedContent kind={kind} editId={editId} fields={fields} set={set} setValue={setValue} state={state} onOpenRecord={onOpenRecord} onCreateRecord={onCreateRecord} onRemoveRelated={onRemoveRelated} onUploadDocument={onUploadDocument} onUpdateDocument={onUpdateDocument} onDeleteDocument={onDeleteDocument} />
             ) : (
               <div className="form-grid">
-                <FormFields kind={kind} fields={fields} set={set} setValue={setValue} state={state} />
+                <FormFields kind={kind} fields={fields} set={set} setValue={setValue} state={state} isEdit={Boolean(editId)} />
               </div>
             )}
             {fields._originLabel && <div className="record-origin-note">{fields._originLabel}</div>}
@@ -4253,7 +4291,7 @@ function HistoryList({ events }: { events: (LeaseEvent & { leaseId: string; leas
   return <div className="lease-timeline related-timeline">{events.map((item) => <article key={`${item.leaseId}-${item.id}`}><div className="timeline-date"><strong>{shortDate(item.date)}</strong><span>{item.type}</span></div><div className="timeline-content"><strong>{item.title}</strong>{item.description && <p>{item.description}</p>}<small>{[item.leaseLabel, item.channel, item.counterparty, item.reference].filter(Boolean).join(" · ")}</small></div></article>)}</div>;
 }
 
-function FormFields({ kind, fields, set, setValue, state, hideLeaseHistory = false }: { kind: DialogKind | null; fields: Record<string, string>; set: (name: string) => (event: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) => void; setValue: (name: string, value: string) => void; state: AppState; hideLeaseHistory?: boolean }) {
+function FormFields({ kind, fields, set, setValue, state, hideLeaseHistory = false, isEdit = false }: { kind: DialogKind | null; fields: Record<string, string>; set: (name: string) => (event: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) => void; setValue: (name: string, value: string) => void; state: AppState; hideLeaseHistory?: boolean; isEdit?: boolean }) {
   const property = (
     <SelectField
       label="Imóvel"
@@ -4269,21 +4307,21 @@ function FormFields({ kind, fields, set, setValue, state, hideLeaseHistory = fal
   if (kind === "movement")
     return (
       <>
+        {!isEdit && <SelectField label="Modo de registo" value={fields.registrationMode || "single"} onChange={set("registrationMode")} options={[{ value: "single", label: "Registo único" }, { value: "batch", label: "Registo mensal em bloco" }]} />}
         <SelectField
           label="Contrato"
           value={fields.leaseId}
-          onChange={set("leaseId")}
+          onChange={(event) => { setValue("leaseId", event.target.value); const selected = state.leases.find((item) => item.id === event.target.value); if (selected && !fields.amount) setValue("amount", String(selected.rent)); }}
           options={state.leases.map((lease) => ({
             value: lease.id,
             label: `${state.properties.find((item) => item.id === lease.propertyId)?.name ?? "Imóvel"} · ${state.tenants.find((item) => item.id === lease.tenantId)?.name ?? "Inquilino"}`,
           }))}
           required
         />
-        <Field label="Período da renda" placeholder="08/2026" value={fields.period} onChange={set("period")} required />
-        <Field label="Data de vencimento" type="date" value={fields.dueDate} onChange={set("dueDate")} required />
+        {!isEdit && fields.registrationMode === "batch" ? <><DateField label="Data inicial" value={fields.batchStart} onChange={(value) => setValue("batchStart", value)} required /><DateField label="Data final" value={fields.batchEnd} onChange={(value) => setValue("batchEnd", value)} required /><div className="batch-registration-note">Será criado um registo individual por cada mês do intervalo. O vencimento mensal respeita o dia definido no contrato.</div></> : <><Field label="Período da renda" placeholder="08/2026" value={fields.period} onChange={set("period")} required /><Field label="Data de vencimento" type="date" value={fields.dueDate} onChange={set("dueDate")} required /></>}
         <Field label="Descrição" value={fields.description ?? "Renda"} onChange={set("description")} />
-        <Field label="Valor devido (€)" type="number" step="0.01" value={fields.amount} onChange={set("amount")} required />
-        <Field label="Valor pago (€)" type="number" step="0.01" value={fields.paidAmount} onChange={set("paidAmount")} />
+        <Field label={!isEdit && fields.registrationMode === "batch" ? "Valor devido por mês (€)" : "Valor devido (€)"} type="number" step="0.01" value={fields.amount} onChange={set("amount")} required />
+        <Field label={!isEdit && fields.registrationMode === "batch" ? "Valor pago por mês (€)" : "Valor pago (€)"} type="number" step="0.01" value={fields.paidAmount} onChange={set("paidAmount")} />
         <Field label="Data de pagamento" type="date" value={fields.paymentDate} onChange={set("paymentDate")} />
         <PaymentMethodField methods={state.valueLists.paymentMethods} value={fields.paymentMethod} onChange={set("paymentMethod")} />
         <SelectField
@@ -4296,9 +4334,10 @@ function FormFields({ kind, fields, set, setValue, state, hideLeaseHistory = fal
             { value: "anulado", label: "Anulado" },
           ]}
         />
-        <Field label="Número do recibo" value={fields.receiptNumber} onChange={set("receiptNumber")} />
+        <Field label={!isEdit && fields.registrationMode === "batch" ? "Prefixo do número de recibo" : "Número do recibo"} value={fields.receiptNumber} onChange={set("receiptNumber")} placeholder={!isEdit && fields.registrationMode === "batch" ? "Ex.: REC (gera REC-202701, REC-202702…)" : undefined} />
         <Field label="Data de emissão" type="date" value={fields.receiptDate} onChange={set("receiptDate")} />
         <Field label="Observações" value={fields.notes} onChange={set("notes")} />
+        {fields._validationError && <small className="form-validation-error">{fields._validationError}</small>}
         <small className="record-origin-note">Origem: {fields.source === "contract" ? "registo gerado automaticamente pelo contrato" : fields.source === "import" ? "importação do ficheiro de recibos" : "registo manual"}. Ao guardar, os estados de pagamento e recibo serão recalculados.</small>
       </>
     );
