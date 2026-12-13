@@ -1026,6 +1026,17 @@ export function PatrimonyApp() {
     setNotice("Registo eliminado com sucesso.");
   }
 
+  function updateLeaseHistory(leaseId: string, value: string) {
+    let history: LeaseEvent[] = [];
+    try { history = JSON.parse(value) as LeaseEvent[]; }
+    catch { return; }
+    setState((current) => ({
+      ...current,
+      leases: current.leases.map((item) => item.id === leaseId ? { ...item, history } : item),
+    }));
+    setNotice("Histórico contratual atualizado.");
+  }
+
   const filteredProperties = useMemo(() => state.properties.filter((item) => `${item.name} ${item.address} ${item.postalCode}`.toLowerCase().includes(query.toLowerCase())), [state.properties, query]);
   if (!firebaseReady)
     return (
@@ -1312,6 +1323,7 @@ export function PatrimonyApp() {
         onOpenRecord={openEdit}
         onCreateRecord={openNew}
         onRemoveRelated={removeRelatedRecord}
+        onUpdateLeaseHistory={updateLeaseHistory}
         onUploadDocument={uploadDocument}
         onUpdateDocument={updateDocument}
         onDeleteDocument={removeDocument}
@@ -3714,7 +3726,7 @@ function initialFields(kind: DialogKind | null, editId: string | null, state: Ap
   return {};
 }
 
-function EntityDialog({ kind, editId, prefill, onClose, onOpenRecord, onCreateRecord, onRemoveRelated, onUploadDocument, onUpdateDocument, onDeleteDocument, state, onSave, onDelete }: { kind: DialogKind | null; editId: string | null; prefill: Record<string, string>; onClose: () => void; onOpenRecord: (kind: DialogKind, id: string, prefill?: Record<string, string>) => void; onCreateRecord: (kind: DialogKind, prefill?: Record<string, string>) => void; onRemoveRelated: (kind: "obligation" | "tax" | "insurance" | "movement", id: string) => void; onUploadDocument: (file?: File, propertyId?: string, tenantId?: string, leaseId?: string) => Promise<void>; onUpdateDocument: (id: string, values: Pick<DocumentItem, "name" | "type" | "propertyId">) => void; onDeleteDocument: (id: string) => Promise<void>; state: AppState; onSave: (next: Partial<AppState>) => void; onDelete: (kind: DialogKind, id: string) => void }) {
+function EntityDialog({ kind, editId, prefill, onClose, onOpenRecord, onCreateRecord, onRemoveRelated, onUpdateLeaseHistory, onUploadDocument, onUpdateDocument, onDeleteDocument, state, onSave, onDelete }: { kind: DialogKind | null; editId: string | null; prefill: Record<string, string>; onClose: () => void; onOpenRecord: (kind: DialogKind, id: string, prefill?: Record<string, string>) => void; onCreateRecord: (kind: DialogKind, prefill?: Record<string, string>) => void; onRemoveRelated: (kind: "obligation" | "tax" | "insurance" | "movement", id: string) => void; onUpdateLeaseHistory: (leaseId: string, value: string) => void; onUploadDocument: (file?: File, propertyId?: string, tenantId?: string, leaseId?: string) => Promise<void>; onUpdateDocument: (id: string, values: Pick<DocumentItem, "name" | "type" | "propertyId">) => void; onDeleteDocument: (id: string) => Promise<void>; state: AppState; onSave: (next: Partial<AppState>) => void; onDelete: (kind: DialogKind, id: string) => void }) {
   const [fields, setFields] = useState<Record<string, string>>(() => {
     const initial = { ...initialFields(kind, editId, state), ...prefill };
     if (kind === "movement" && initial.leaseId && !initial.amount) {
@@ -4080,7 +4092,7 @@ function EntityDialog({ kind, editId, prefill, onClose, onOpenRecord, onCreateRe
               <DialogDescription>{editId ? "Consulte todos os dados e altere os campos necessários." : "O registo pertence apenas à aplicação de gestão patrimonial."}</DialogDescription>
             </DialogHeader>
             {editId && (kind === "lease" || kind === "property" || kind === "tenant") ? (
-              <EntityTabbedContent kind={kind} editId={editId} fields={fields} set={set} setValue={setValue} state={state} onOpenRecord={onOpenRecord} onCreateRecord={onCreateRecord} onRemoveRelated={onRemoveRelated} onUploadDocument={onUploadDocument} onUpdateDocument={onUpdateDocument} onDeleteDocument={onDeleteDocument} />
+              <EntityTabbedContent kind={kind} editId={editId} fields={fields} set={set} setValue={setValue} state={state} onOpenRecord={onOpenRecord} onCreateRecord={onCreateRecord} onRemoveRelated={onRemoveRelated} onUpdateLeaseHistory={onUpdateLeaseHistory} onUploadDocument={onUploadDocument} onUpdateDocument={onUpdateDocument} onDeleteDocument={onDeleteDocument} />
             ) : (
               <div className="form-grid">
                 <FormFields kind={kind} fields={fields} set={set} setValue={setValue} state={state} isEdit={Boolean(editId)} />
@@ -4125,7 +4137,7 @@ function EntityDialog({ kind, editId, prefill, onClose, onOpenRecord, onCreateRe
   );
 }
 
-function EntityTabbedContent({ kind, editId, fields, set, setValue, state, onOpenRecord, onCreateRecord, onRemoveRelated, onUploadDocument, onUpdateDocument, onDeleteDocument }: { kind: "lease" | "property" | "tenant"; editId: string; fields: Record<string, string>; set: (name: string) => (event: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) => void; setValue: (name: string, value: string) => void; state: AppState; onOpenRecord: (kind: DialogKind, id: string, prefill?: Record<string, string>) => void; onCreateRecord: (kind: DialogKind, prefill?: Record<string, string>) => void; onRemoveRelated: (kind: "obligation" | "tax" | "insurance" | "movement", id: string) => void; onUploadDocument: (file?: File, propertyId?: string, tenantId?: string, leaseId?: string) => Promise<void>; onUpdateDocument: (id: string, values: Pick<DocumentItem, "name" | "type" | "propertyId">) => void; onDeleteDocument: (id: string) => Promise<void> }) {
+function EntityTabbedContent({ kind, editId, fields, set, setValue, state, onOpenRecord, onCreateRecord, onRemoveRelated, onUpdateLeaseHistory, onUploadDocument, onUpdateDocument, onDeleteDocument }: { kind: "lease" | "property" | "tenant"; editId: string; fields: Record<string, string>; set: (name: string) => (event: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) => void; setValue: (name: string, value: string) => void; state: AppState; onOpenRecord: (kind: DialogKind, id: string, prefill?: Record<string, string>) => void; onCreateRecord: (kind: DialogKind, prefill?: Record<string, string>) => void; onRemoveRelated: (kind: "obligation" | "tax" | "insurance" | "movement", id: string) => void; onUpdateLeaseHistory: (leaseId: string, value: string) => void; onUploadDocument: (file?: File, propertyId?: string, tenantId?: string, leaseId?: string) => Promise<void>; onUpdateDocument: (id: string, values: Pick<DocumentItem, "name" | "type" | "propertyId">) => void; onDeleteDocument: (id: string) => Promise<void> }) {
   const lease = kind === "lease" ? state.leases.find((item) => item.id === editId) : undefined;
   const property = kind === "property" ? state.properties.find((item) => item.id === editId) : lease ? state.properties.find((item) => item.id === lease.propertyId) : undefined;
   const tenant = kind === "tenant" ? state.tenants.find((item) => item.id === editId) : undefined;
@@ -4168,7 +4180,7 @@ function EntityTabbedContent({ kind, editId, fields, set, setValue, state, onOpe
       </TabsContent>
       <TabsContent value="historico">
         <div className="tab-explanation">Registo temporal de adendas, alterações contratuais, comunicações, renovações, ocorrências e notas relevantes dos contratos associados.</div>
-        {kind === "lease" ? <div className="form-grid"><LeaseHistoryField value={fields.history} eventTypes={state.valueLists.contractEventTypes} channels={state.valueLists.communicationChannels} onChange={(value) => setValue("history", value)} /></div> : <HistoryList events={events} />}
+        {kind === "lease" ? <div className="form-grid"><LeaseHistoryField value={fields.history} eventTypes={state.valueLists.contractEventTypes} channels={state.valueLists.communicationChannels} onChange={(value) => { setValue("history", value); onUpdateLeaseHistory(editId, value); }} autoSave /></div> : <HistoryList events={events} />}
       </TabsContent>
       <TabsContent value="obrigacoes"><div className="related-management-heading"><div><strong>Obrigações</strong><small>Prazos e ações associados a esta ficha. Os alertas automáticos continuam disponíveis no Calendário.</small></div><Button type="button" size="sm" onClick={() => onCreateRecord("obligation", obligationPrefill)}><Plus />Nova obrigação</Button></div><RelatedRecords empty="Não existem obrigações associadas." actionLabel="Editar" onOpen={(id) => onOpenRecord("obligation", id)} onDelete={(id) => onRemoveRelated("obligation", id)} items={obligations.map((item) => ({ id: item.id, title: item.title, meta: `${shortDate(item.dueDate)} · ${item.category} · ${item.status}` }))} /></TabsContent>
       <TabsContent value="documentos"><DocumentSection documents={documents} properties={relatedProperties} defaultPropertyId={defaultPropertyId} tenantId={kind === "tenant" ? editId : ""} leaseId={kind === "lease" ? editId : ""} onUpload={onUploadDocument} onUpdate={onUpdateDocument} onDelete={onDeleteDocument} /></TabsContent>
@@ -4752,7 +4764,7 @@ function OwnershipPeriodsField({ value, onChange }: { value?: string; onChange: 
   );
 }
 
-function LeaseHistoryField({ value, eventTypes, channels, onChange }: { value?: string; eventTypes: string[]; channels: string[]; onChange: (value: string) => void }) {
+function LeaseHistoryField({ value, eventTypes, channels, onChange, autoSave = false }: { value?: string; eventTypes: string[]; channels: string[]; onChange: (value: string) => void; autoSave?: boolean }) {
   const events = useMemo(() => {
     try { return (JSON.parse(value || "[]") as LeaseEvent[]).sort((a, b) => b.date.localeCompare(a.date)); }
     catch { return []; }
@@ -4768,7 +4780,7 @@ function LeaseHistoryField({ value, eventTypes, channels, onChange }: { value?: 
   return (
     <fieldset className="lease-history-field">
       <legend>Histórico do contrato</legend>
-      <p className="field-help">Registe adendas, alterações, comunicações e factos relevantes. Os registos ficam ordenados cronologicamente.</p>
+      <p className="field-help">Registe adendas, alterações, comunicações e factos relevantes. Os registos ficam ordenados cronologicamente.{autoSave ? " Cada alteração é gravada automaticamente." : ""}</p>
       <div className="lease-event-form">
         <DateField label="Data" value={draft.date} onChange={(next) => updateDraft("date", next)} required />
         <SelectField label="Tipo de registo" value={draft.type} onChange={(event) => updateDraft("type", event.target.value)} options={eventTypes.map((item) => ({ value: item, label: item }))} />
