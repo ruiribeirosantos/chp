@@ -8,7 +8,7 @@ import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, 
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { onAuthStateChanged, signInWithPopup, signOut, type User } from "firebase/auth";
 import { doc, getDoc, serverTimestamp, setDoc } from "firebase/firestore";
-import { getDownloadURL, ref, uploadBytes } from "firebase/storage";
+import { deleteObject, getDownloadURL, ref, uploadBytes } from "firebase/storage";
 import { firebaseAuth, firebaseStorage, firestore, googleProvider } from "./firebase";
 
 type View = "painel" | "desempenho" | "imoveis" | "inquilinos" | "contratos" | "conta" | "encargos" | "obrigacoes" | "manutencao" | "inventario" | "contactos" | "documentos" | "calendario" | "configuracao";
@@ -191,6 +191,8 @@ type Contact = {
 type DocumentItem = {
   id: string;
   propertyId?: string;
+  tenantId?: string;
+  leaseId?: string;
   name: string;
   type: string;
   size: number;
@@ -360,6 +362,7 @@ const NAV_GROUPS: { label: string; items: NavItem[] }[] = [
     items: [
       { id: "painel", label: "Painel", icon: Home },
       { id: "desempenho", label: "Desempenho", icon: ChartNoAxesCombined },
+      { id: "calendario", label: "Calendário", icon: CalendarDays },
     ],
   },
   {
@@ -382,10 +385,6 @@ const NAV_GROUPS: { label: string; items: NavItem[] }[] = [
   {
     label: "Administração",
     items: [
-      { id: "encargos", label: "Impostos e seguros", icon: Landmark },
-      { id: "obrigacoes", label: "Obrigações", icon: ClipboardCheck },
-      { id: "documentos", label: "Documentos", icon: ShieldCheck },
-      { id: "calendario", label: "Calendário", icon: CalendarDays },
       { id: "configuracao", label: "Configuração", icon: Settings },
     ],
   },
@@ -966,7 +965,7 @@ export function PatrimonyApp() {
     closeDialog();
   };
 
-  async function uploadDocument(file?: File, propertyId = "") {
+  async function uploadDocument(file?: File, propertyId = "", tenantId = "", leaseId = "") {
     if (!file) return;
     if (!firebaseUser) return;
     if (file.size > 20 * 1024 * 1024) {
@@ -981,6 +980,8 @@ export function PatrimonyApp() {
       const item = {
         id: uid("doc"),
         propertyId,
+        tenantId,
+        leaseId,
         name: file.name,
         type: file.type || "Ficheiro",
         size: file.size,
@@ -995,6 +996,34 @@ export function PatrimonyApp() {
     } catch (error) {
       setNotice(error instanceof Error ? error.message : "Não foi possível carregar o documento.");
     }
+  }
+
+  function updateDocument(documentId: string, values: Pick<DocumentItem, "name" | "type" | "propertyId">) {
+    setState((current) => ({
+      ...current,
+      documents: current.documents.map((item) => item.id === documentId ? { ...item, ...values } : item),
+    }));
+    setNotice("Documento atualizado.");
+  }
+
+  async function removeDocument(documentId: string) {
+    const item = state.documents.find((document) => document.id === documentId);
+    if (!item) return;
+    try { await deleteObject(ref(firebaseStorage, item.key)); }
+    catch { /* O registo é removido mesmo que o ficheiro já não exista no armazenamento. */ }
+    setState((current) => ({ ...current, documents: current.documents.filter((document) => document.id !== documentId) }));
+    setNotice("Documento eliminado.");
+  }
+
+  function removeRelatedRecord(kind: "obligation" | "tax" | "insurance" | "movement", recordId: string) {
+    setState((current) => ({
+      ...current,
+      obligations: kind === "obligation" ? current.obligations.filter((item) => item.id !== recordId) : current.obligations,
+      taxes: kind === "tax" ? current.taxes.filter((item) => item.id !== recordId) : current.taxes,
+      insurances: kind === "insurance" ? current.insurances.filter((item) => item.id !== recordId) : current.insurances,
+      movements: kind === "movement" ? current.movements.filter((item) => item.id !== recordId) : current.movements,
+    }));
+    setNotice("Registo eliminado com sucesso.");
   }
 
   const filteredProperties = useMemo(() => state.properties.filter((item) => `${item.name} ${item.address} ${item.postalCode}`.toLowerCase().includes(query.toLowerCase())), [state.properties, query]);
@@ -1131,7 +1160,7 @@ export function PatrimonyApp() {
               </button>
             </div>
           )}
-          {view === "painel" && <Dashboard state={filteredState} propertyName={propertyName} properties={filteredState.properties.length} occupied={occupied} income={monthlyIncome} occupancy={occupancy} overdue={overdue} pendingCosts={pendingCosts} maintenanceActual={maintenanceActual} onArchive={uploadDocument} onNotice={setNotice} onObligations={() => setView("obrigacoes")} />}
+          {view === "painel" && <Dashboard state={filteredState} propertyName={propertyName} properties={filteredState.properties.length} occupied={occupied} income={monthlyIncome} occupancy={occupancy} overdue={overdue} pendingCosts={pendingCosts} maintenanceActual={maintenanceActual} onArchive={uploadDocument} onNotice={setNotice} onObligations={() => setView("calendario")} />}
           {view === "desempenho" && <PerformanceView state={filteredState} propertyName={propertyName} openNew={openNew} openEdit={openEdit} />}
           {view === "imoveis" && (
             <ListPage title="Imóveis" subtitle="Prédios e frações do património" action="Novo imóvel" onAction={() => openNew("property")} query={query} setQuery={setQuery}>
@@ -1281,6 +1310,11 @@ export function PatrimonyApp() {
         prefill={dialogPrefill}
         onClose={closeDialog}
         onOpenRecord={openEdit}
+        onCreateRecord={openNew}
+        onRemoveRelated={removeRelatedRecord}
+        onUploadDocument={uploadDocument}
+        onUpdateDocument={updateDocument}
+        onDeleteDocument={removeDocument}
         state={state}
         onSave={(next) => {
           patch(next);
@@ -3680,7 +3714,7 @@ function initialFields(kind: DialogKind | null, editId: string | null, state: Ap
   return {};
 }
 
-function EntityDialog({ kind, editId, prefill, onClose, onOpenRecord, state, onSave, onDelete }: { kind: DialogKind | null; editId: string | null; prefill: Record<string, string>; onClose: () => void; onOpenRecord: (kind: DialogKind, id: string, prefill?: Record<string, string>) => void; state: AppState; onSave: (next: Partial<AppState>) => void; onDelete: (kind: DialogKind, id: string) => void }) {
+function EntityDialog({ kind, editId, prefill, onClose, onOpenRecord, onCreateRecord, onRemoveRelated, onUploadDocument, onUpdateDocument, onDeleteDocument, state, onSave, onDelete }: { kind: DialogKind | null; editId: string | null; prefill: Record<string, string>; onClose: () => void; onOpenRecord: (kind: DialogKind, id: string, prefill?: Record<string, string>) => void; onCreateRecord: (kind: DialogKind, prefill?: Record<string, string>) => void; onRemoveRelated: (kind: "obligation" | "tax" | "insurance" | "movement", id: string) => void; onUploadDocument: (file?: File, propertyId?: string, tenantId?: string, leaseId?: string) => Promise<void>; onUpdateDocument: (id: string, values: Pick<DocumentItem, "name" | "type" | "propertyId">) => void; onDeleteDocument: (id: string) => Promise<void>; state: AppState; onSave: (next: Partial<AppState>) => void; onDelete: (kind: DialogKind, id: string) => void }) {
   const [fields, setFields] = useState<Record<string, string>>(() => ({
     ...initialFields(kind, editId, state),
     ...prefill,
@@ -4008,7 +4042,7 @@ function EntityDialog({ kind, editId, prefill, onClose, onOpenRecord, state, onS
               <DialogDescription>{editId ? "Consulte todos os dados e altere os campos necessários." : "O registo pertence apenas à aplicação de gestão patrimonial."}</DialogDescription>
             </DialogHeader>
             {editId && (kind === "lease" || kind === "property" || kind === "tenant") ? (
-              <EntityTabbedContent kind={kind} editId={editId} fields={fields} set={set} setValue={setValue} state={state} onOpenRecord={onOpenRecord} />
+              <EntityTabbedContent kind={kind} editId={editId} fields={fields} set={set} setValue={setValue} state={state} onOpenRecord={onOpenRecord} onCreateRecord={onCreateRecord} onRemoveRelated={onRemoveRelated} onUploadDocument={onUploadDocument} onUpdateDocument={onUpdateDocument} onDeleteDocument={onDeleteDocument} />
             ) : (
               <div className="form-grid">
                 <FormFields kind={kind} fields={fields} set={set} setValue={setValue} state={state} />
@@ -4053,7 +4087,7 @@ function EntityDialog({ kind, editId, prefill, onClose, onOpenRecord, state, onS
   );
 }
 
-function EntityTabbedContent({ kind, editId, fields, set, setValue, state, onOpenRecord }: { kind: "lease" | "property" | "tenant"; editId: string; fields: Record<string, string>; set: (name: string) => (event: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) => void; setValue: (name: string, value: string) => void; state: AppState; onOpenRecord: (kind: DialogKind, id: string, prefill?: Record<string, string>) => void }) {
+function EntityTabbedContent({ kind, editId, fields, set, setValue, state, onOpenRecord, onCreateRecord, onRemoveRelated, onUploadDocument, onUpdateDocument, onDeleteDocument }: { kind: "lease" | "property" | "tenant"; editId: string; fields: Record<string, string>; set: (name: string) => (event: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) => void; setValue: (name: string, value: string) => void; state: AppState; onOpenRecord: (kind: DialogKind, id: string, prefill?: Record<string, string>) => void; onCreateRecord: (kind: DialogKind, prefill?: Record<string, string>) => void; onRemoveRelated: (kind: "obligation" | "tax" | "insurance" | "movement", id: string) => void; onUploadDocument: (file?: File, propertyId?: string, tenantId?: string, leaseId?: string) => Promise<void>; onUpdateDocument: (id: string, values: Pick<DocumentItem, "name" | "type" | "propertyId">) => void; onDeleteDocument: (id: string) => Promise<void> }) {
   const lease = kind === "lease" ? state.leases.find((item) => item.id === editId) : undefined;
   const property = kind === "property" ? state.properties.find((item) => item.id === editId) : lease ? state.properties.find((item) => item.id === lease.propertyId) : undefined;
   const tenant = kind === "tenant" ? state.tenants.find((item) => item.id === editId) : undefined;
@@ -4062,16 +4096,23 @@ function EntityTabbedContent({ kind, editId, fields, set, setValue, state, onOpe
   const relatedPropertyIds = new Set(kind === "property" ? [editId] : kind === "tenant" ? relatedLeases.map((item) => item.propertyId) : lease ? [lease.propertyId] : []);
   const relatedTenants = kind === "property" ? Array.from(new Set(relatedLeases.flatMap((item) => item.tenantIds ?? [item.tenantId]))).map((id) => state.tenants.find((item) => item.id === id)).filter(Boolean) as Tenant[] : lease ? (lease.tenantIds ?? [lease.tenantId]).map((id) => state.tenants.find((item) => item.id === id)).filter(Boolean) as Tenant[] : tenant ? [tenant] : [];
   const obligations = state.obligations.filter((item) => (item.leaseId && relatedLeaseIds.has(item.leaseId)) || relatedPropertyIds.has(item.propertyId));
-  const documents = state.documents.filter((item) => Boolean(item.propertyId) && relatedPropertyIds.has(item.propertyId!));
+  const taxes = state.taxes.filter((item) => relatedPropertyIds.has(item.propertyId));
+  const insurances = state.insurances.filter((item) => relatedPropertyIds.has(item.propertyId));
+  const documents = state.documents.filter((item) => kind === "property" ? item.propertyId === editId : kind === "tenant" ? item.tenantId === editId : item.leaseId === editId);
   const events = relatedLeases.flatMap((item) => (item.history ?? []).map((event) => ({ ...event, leaseId: item.id, leaseLabel: item.portalContractNumber || item.id }))).sort((a, b) => b.date.localeCompare(a.date));
   const generalLabel = kind === "tenant" ? "Dados pessoais" : "Dados gerais";
+  const relatedProperties = state.properties.filter((item) => relatedPropertyIds.has(item.id));
+  const defaultPropertyId = relatedProperties.length === 1 ? relatedProperties[0].id : "";
+  const obligationPrefill = { propertyId: defaultPropertyId, ...(lease ? { leaseId: lease.id } : {}) };
   return (
     <Tabs defaultValue="geral" className="entity-tabs">
       <TabsList className="entity-tabs-list">
         <TabsTrigger value="geral">{generalLabel}</TabsTrigger>
         {kind !== "tenant" && <TabsTrigger value="inquilinos">Inquilinos</TabsTrigger>}
         {kind !== "lease" && <TabsTrigger value="contratos">Contratos</TabsTrigger>}
+        <TabsTrigger value="rendas-recibos">Rendas e recibos</TabsTrigger>
         {kind === "property" && <TabsTrigger value="condominio">Condomínio</TabsTrigger>}
+        <TabsTrigger value="impostos-seguros">Impostos e seguros</TabsTrigger>
         <TabsTrigger value="historico">{kind === "lease" ? "Histórico e comunicações" : "Histórico"}</TabsTrigger>
         <TabsTrigger value="obrigacoes">Obrigações</TabsTrigger>
         <TabsTrigger value="documentos">Documentos</TabsTrigger>
@@ -4079,13 +4120,20 @@ function EntityTabbedContent({ kind, editId, fields, set, setValue, state, onOpe
       <TabsContent value="geral">{kind === "tenant" && <div className="tenant-state-summary"><span>Estado atual do inquilino</span><strong className={`status tenant-${tenantStatusAt(editId, state.leases)}`}>{tenantStatusLabel[tenantStatusAt(editId, state.leases)]}</strong><small>Calculado automaticamente pelos contratos em vigor.</small></div>}<div className="form-grid"><FormFields kind={kind} fields={fields} set={set} setValue={setValue} state={state} hideLeaseHistory /></div></TabsContent>
       {kind !== "tenant" && <TabsContent value="inquilinos"><RelatedRecords empty="Não existem inquilinos associados." actionLabel="Abrir ficha do inquilino" onOpen={(id) => onOpenRecord("tenant", id)} items={relatedTenants.map((item) => ({ id: item.id, title: `${item.name} · ${tenantStatusLabel[tenantStatusAt(item.id, state.leases)]}`, meta: [item.taxId, item.email, item.mobile || item.phone].filter(Boolean).join(" · ") }))} /></TabsContent>}
       {kind !== "lease" && <TabsContent value="contratos"><RelatedRecords empty="Não existem contratos associados." actionLabel="Abrir contrato" onOpen={(id) => onOpenRecord("lease", id)} items={relatedLeases.map((item) => ({ id: item.id, title: `${item.portalContractNumber || "Contrato sem número"} · ${leaseStatusLabel[leaseStatusAt(item)]}`, meta: `${shortDate(item.start)} a ${shortDate(item.end)} · ${money(item.rent)}` }))} /></TabsContent>}
+      <TabsContent value="rendas-recibos"><RentReceiptsSection state={state} leases={relatedLeases} enableFilters={kind === "property"} onCreate={(prefill) => onCreateRecord("movement", prefill)} onEdit={(id) => onOpenRecord("movement", id)} onDelete={(id) => onRemoveRelated("movement", id)} /></TabsContent>
       {kind === "property" && <TabsContent value="condominio"><PropertyCondoSection propertyId={editId} value={fields.relatedCondominiums} expenseTypes={state.valueLists.condoExpenseTypes} paymentMethods={state.valueLists.paymentMethods} onChange={(value) => setValue("relatedCondominiums", value)} /></TabsContent>}
+      <TabsContent value="impostos-seguros">
+        <div className="related-management-heading"><div><strong>Impostos</strong><small>IMI, AIMI, imposto do selo e restantes obrigações fiscais dos imóveis associados.</small></div><Button type="button" size="sm" onClick={() => onCreateRecord("tax", { propertyId: defaultPropertyId })}><Plus />Novo imposto</Button></div>
+        <RelatedRecords empty="Não existem impostos associados." actionLabel="Editar" onOpen={(id) => onOpenRecord("tax", id)} onDelete={(id) => onRemoveRelated("tax", id)} items={taxes.map((item) => ({ id: item.id, title: item.tax, meta: `${shortDate(item.dueDate)} · ${money(item.amount)} · ${item.paid ? "Pago" : "Pendente"}` }))} />
+        <div className="related-management-heading"><div><strong>Seguros</strong><small>Apólices, prémios e renovações dos imóveis associados.</small></div><Button type="button" size="sm" onClick={() => onCreateRecord("insurance", { propertyId: defaultPropertyId })}><Plus />Novo seguro</Button></div>
+        <RelatedRecords empty="Não existem seguros associados." actionLabel="Editar" onOpen={(id) => onOpenRecord("insurance", id)} onDelete={(id) => onRemoveRelated("insurance", id)} items={insurances.map((item) => ({ id: item.id, title: item.scope, meta: `${item.insurer || "Seguradora não indicada"} · ${shortDate(item.renewalDate)} · ${money(item.premium)}` }))} />
+      </TabsContent>
       <TabsContent value="historico">
         <div className="tab-explanation">Registo temporal de adendas, alterações contratuais, comunicações, renovações, ocorrências e notas relevantes dos contratos associados.</div>
         {kind === "lease" ? <div className="form-grid"><LeaseHistoryField value={fields.history} eventTypes={state.valueLists.contractEventTypes} channels={state.valueLists.communicationChannels} onChange={(value) => setValue("history", value)} /></div> : <HistoryList events={events} />}
       </TabsContent>
-      <TabsContent value="obrigacoes"><div className="tab-explanation">Obrigações registadas para este imóvel ou contrato, incluindo prazo, categoria e estado. Os alertas automáticos continuam disponíveis no calendário e no módulo de Obrigações.</div><RelatedRecords empty="Não existem obrigações associadas." items={obligations.map((item) => ({ id: item.id, title: item.title, meta: `${shortDate(item.dueDate)} · ${item.category} · ${item.status}` }))} /></TabsContent>
-      <TabsContent value="documentos"><RelatedRecords empty="Não existem documentos associados aos imóveis desta ficha." items={documents.map((item) => ({ id: item.id, title: item.name, meta: `${item.type || "Ficheiro"} · ${new Date(item.createdAt).toLocaleDateString("pt-PT")}`, href: fileUrl(item.key) }))} /></TabsContent>
+      <TabsContent value="obrigacoes"><div className="related-management-heading"><div><strong>Obrigações</strong><small>Prazos e ações associados a esta ficha. Os alertas automáticos continuam disponíveis no Calendário.</small></div><Button type="button" size="sm" onClick={() => onCreateRecord("obligation", obligationPrefill)}><Plus />Nova obrigação</Button></div><RelatedRecords empty="Não existem obrigações associadas." actionLabel="Editar" onOpen={(id) => onOpenRecord("obligation", id)} onDelete={(id) => onRemoveRelated("obligation", id)} items={obligations.map((item) => ({ id: item.id, title: item.title, meta: `${shortDate(item.dueDate)} · ${item.category} · ${item.status}` }))} /></TabsContent>
+      <TabsContent value="documentos"><DocumentSection documents={documents} properties={relatedProperties} defaultPropertyId={defaultPropertyId} tenantId={kind === "tenant" ? editId : ""} leaseId={kind === "lease" ? editId : ""} onUpload={onUploadDocument} onUpdate={onUpdateDocument} onDelete={onDeleteDocument} /></TabsContent>
     </Tabs>
   );
 }
@@ -4145,9 +4193,59 @@ function PropertyCondoSection({ propertyId, value, expenseTypes, paymentMethods,
   );
 }
 
-function RelatedRecords({ items, empty, onOpen, actionLabel = "Abrir ficha" }: { items: { id: string; title: string; meta: string; href?: string }[]; empty: string; onOpen?: (id: string) => void; actionLabel?: string }) {
+function RentReceiptsSection({ state, leases, enableFilters, onCreate, onEdit, onDelete }: { state: AppState; leases: Lease[]; enableFilters: boolean; onCreate: (prefill: Record<string, string>) => void; onEdit: (id: string) => void; onDelete: (id: string) => void }) {
+  const [query, setQuery] = useState("");
+  const [tenantId, setTenantId] = useState("all");
+  const [leaseId, setLeaseId] = useState("all");
+  const [status, setStatus] = useState("all");
+  const leaseIds = new Set(leases.map((item) => item.id));
+  const tenantIds = Array.from(new Set(leases.flatMap((item) => item.tenantIds ?? [item.tenantId]))).filter(Boolean);
+  const tenantNames = (lease: Lease) => (lease.tenantIds ?? [lease.tenantId]).map((id) => state.tenants.find((item) => item.id === id)?.name).filter(Boolean).join(", ") || "—";
+  const statusOf = (amount: number, paid: number, dueDate: string) => paid >= amount ? "pago" : paid > 0 ? "parcial" : dueDate < todayIso() ? "atraso" : "previsto";
+  const ledgerRows = rentLedger(state).filter((row) => leaseIds.has(row.lease.id));
+  const ledgerMovementIds = new Set(ledgerRows.flatMap((row) => row.movements.map((item) => item.id)));
+  const rows = [
+    ...ledgerRows.map((row) => ({ key: row.key, lease: row.lease, period: row.period, dueDate: row.dueDate, amount: row.amount, paid: row.paid, receiptEmitted: row.receiptEmitted, movements: row.movements })),
+    ...state.movements.filter((item) => item.kind === "receita" && Boolean(item.leaseId) && leaseIds.has(item.leaseId!) && !ledgerMovementIds.has(item.id)).map((item) => ({ key: item.id, lease: leases.find((lease) => lease.id === item.leaseId)!, period: item.period, dueDate: item.paymentDate || item.dueDate, amount: item.amount, paid: item.paidAmount ?? (item.paid ? item.amount : 0), receiptEmitted: (item.receiptStatus ?? (item.receipt ? "emitido" : "nao_emitido")) === "emitido", movements: [item] })),
+  ].filter((row) => row.lease);
+  const filtered = rows.filter((row) => {
+    const rowStatus = statusOf(row.amount, row.paid, row.dueDate);
+    const searchable = `${row.period} ${row.lease.portalContractNumber || row.lease.id} ${tenantNames(row.lease)} ${row.movements.map((item) => item.receiptNumber).filter(Boolean).join(" ")}`.toLowerCase();
+    return (!query || searchable.includes(query.toLowerCase())) && (tenantId === "all" || (row.lease.tenantIds ?? [row.lease.tenantId]).includes(tenantId)) && (leaseId === "all" || row.lease.id === leaseId) && (status === "all" || rowStatus === status || (status === "sem-recibo" && row.paid > 0 && !row.receiptEmitted));
+  });
+  const defaultLease = leases.length === 1 ? leases[0] : undefined;
+  return (
+    <div className="rent-receipts-section">
+      <div className="related-management-heading"><div><strong>Rendas e recibos</strong><small>Valores previstos, pagamentos e emissão de recibos dos contratos desta ficha.</small></div><Button type="button" size="sm" onClick={() => onCreate({ leaseId: defaultLease?.id || "", propertyId: defaultLease?.propertyId || "" })} disabled={!leases.length}><Plus />Registar pagamento</Button></div>
+      {enableFilters && <div className="rent-context-filters"><label>Pesquisar<input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Período, contrato, inquilino ou recibo" /></label><label>Inquilino<select value={tenantId} onChange={(event) => setTenantId(event.target.value)}><option value="all">Todos</option>{tenantIds.map((id) => <option key={id} value={id}>{state.tenants.find((item) => item.id === id)?.name ?? id}</option>)}</select></label><label>Contrato<select value={leaseId} onChange={(event) => setLeaseId(event.target.value)}><option value="all">Todos</option>{leases.map((item) => <option key={item.id} value={item.id}>{item.portalContractNumber || item.id}</option>)}</select></label><label>Estado<select value={status} onChange={(event) => setStatus(event.target.value)}><option value="all">Todos</option><option value="pago">Pago</option><option value="parcial">Parcial</option><option value="atraso">Em atraso</option><option value="previsto">Previsto</option><option value="sem-recibo">Pago sem recibo</option></select></label></div>}
+      <DataTable headers={["Período", "Contrato", "Inquilino", "Vencimento", "Devido", "Pago", "Pagamento", "Recibo", "Ações"]} rows={filtered.map((row) => { const rowStatus = statusOf(row.amount, row.paid, row.dueDate); return [row.period || "—", row.lease.portalContractNumber || row.lease.id, tenantNames(row.lease), shortDate(row.dueDate), money(row.amount), money(row.paid), <span key={`${row.key}-payment`} className={`status ${rowStatus === "pago" ? "paid" : rowStatus === "parcial" ? "partial" : rowStatus === "atraso" ? "overdue" : "pending"}`}>{rowStatus === "pago" ? "Pago" : rowStatus === "parcial" ? "Parcial" : rowStatus === "atraso" ? "Em atraso" : "Previsto"}</span>, <span key={`${row.key}-receipt`} className={`status ${row.receiptEmitted ? "paid" : row.paid > 0 ? "overdue" : "pending"}`}>{row.receiptEmitted ? "Emitido" : row.paid > 0 ? "Por emitir" : "Aguardar"}</span>, row.movements.length ? <div key={`${row.key}-actions`} className="stacked-row-actions">{row.movements.map((movement) => <div key={movement.id} className="row-actions"><Button type="button" size="sm" variant="outline" onClick={() => onEdit(movement.id)}><Pencil />Editar</Button><Button type="button" size="sm" variant="outline" className="delete-button" onClick={() => { if (window.confirm("Eliminar este pagamento ou recibo?")) onDelete(movement.id); }}><Trash2 /></Button></div>)}</div> : <Button key={`${row.key}-register`} type="button" size="sm" variant="outline" onClick={() => onCreate({ leaseId: row.lease.id, propertyId: row.lease.propertyId, dueDate: row.dueDate, period: row.period, description: "Renda", amount: String(row.amount), paidAmount: "0", receiptStatus: "nao_emitido", source: "contract" })}><Plus />Registar</Button>]; })} empty="Não existem rendas ou recibos para este contexto." />
+    </div>
+  );
+}
+
+function RelatedRecords({ items, empty, onOpen, onDelete, actionLabel = "Abrir ficha" }: { items: { id: string; title: string; meta: string; href?: string }[]; empty: string; onOpen?: (id: string) => void; onDelete?: (id: string) => void; actionLabel?: string }) {
   if (!items.length) return <div className="related-empty">{empty}</div>;
-  return <div className="related-records">{items.map((item) => <article key={item.id} className={onOpen ? "related-record-action" : undefined}><div>{item.href ? <a href={item.href}>{item.title}</a> : <strong>{item.title}</strong>}<small>{item.meta || "—"}</small></div>{onOpen && <Button type="button" size="sm" variant="outline" onClick={() => onOpen(item.id)}><Pencil />{actionLabel}</Button>}</article>)}</div>;
+  return <div className="related-records">{items.map((item) => <article key={item.id} className={onOpen || onDelete ? "related-record-action" : undefined}><div>{item.href ? <a href={item.href}>{item.title}</a> : <strong>{item.title}</strong>}<small>{item.meta || "—"}</small></div>{(onOpen || onDelete) && <div className="row-actions">{onOpen && <Button type="button" size="sm" variant="outline" onClick={() => onOpen(item.id)}><Pencil />{actionLabel}</Button>}{onDelete && <Button type="button" size="sm" variant="outline" className="delete-button" onClick={() => { if (window.confirm(`Eliminar “${item.title}”?`)) onDelete(item.id); }}><Trash2 />Eliminar</Button>}</div>}</article>)}</div>;
+}
+
+function DocumentSection({ documents, properties, defaultPropertyId, tenantId, leaseId, onUpload, onUpdate, onDelete }: { documents: DocumentItem[]; properties: Property[]; defaultPropertyId: string; tenantId: string; leaseId: string; onUpload: (file?: File, propertyId?: string, tenantId?: string, leaseId?: string) => Promise<void>; onUpdate: (id: string, values: Pick<DocumentItem, "name" | "type" | "propertyId">) => void; onDelete: (id: string) => Promise<void> }) {
+  const inputRef = useRef<HTMLInputElement>(null);
+  const [propertyId, setPropertyId] = useState(defaultPropertyId || properties[0]?.id || "");
+  const [editing, setEditing] = useState<DocumentItem | null>(null);
+  return (
+    <div className="document-section">
+      <div className="related-management-heading">
+        <div><strong>Documentos</strong><small>Ficheiros associados aos imóveis desta ficha.</small></div>
+        <div className="document-upload-actions">
+          {properties.length > 1 && <select value={propertyId} onChange={(event) => setPropertyId(event.target.value)}>{properties.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select>}
+          <Button type="button" size="sm" onClick={() => inputRef.current?.click()} disabled={!propertyId && !tenantId && !leaseId}><Upload />Carregar documento</Button>
+        </div>
+        <input ref={inputRef} hidden type="file" accept=".pdf,.png,.jpg,.jpeg,.doc,.docx,.xls,.xlsx" onChange={async (event) => { await onUpload(event.target.files?.[0], propertyId, tenantId, leaseId); event.target.value = ""; }} />
+      </div>
+      {editing && <div className="document-edit-row"><Field label="Nome" value={editing.name} onChange={(event) => setEditing({ ...editing, name: event.target.value })} /><Field label="Tipo" value={editing.type} onChange={(event) => setEditing({ ...editing, type: event.target.value })} /><SelectField label="Imóvel" value={editing.propertyId || ""} onChange={(event) => setEditing({ ...editing, propertyId: event.target.value })} options={properties.map((item) => ({ value: item.id, label: item.name }))} /><div className="row-actions"><Button type="button" size="sm" variant="outline" onClick={() => setEditing(null)}>Cancelar</Button><Button type="button" size="sm" onClick={() => { onUpdate(editing.id, { name: editing.name, type: editing.type, propertyId: editing.propertyId }); setEditing(null); }}>Guardar</Button></div></div>}
+      <RelatedRecords empty="Não existem documentos associados aos imóveis desta ficha." actionLabel="Editar" onOpen={(id) => setEditing(documents.find((item) => item.id === id) ?? null)} onDelete={(id) => void onDelete(id)} items={documents.map((item) => ({ id: item.id, title: item.name, meta: `${item.type || "Ficheiro"} · ${new Date(item.createdAt).toLocaleDateString("pt-PT")}`, href: fileUrl(item.key) }))} />
+    </div>
+  );
 }
 
 function HistoryList({ events }: { events: (LeaseEvent & { leaseId: string; leaseLabel: string })[] }) {
