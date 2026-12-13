@@ -371,14 +371,14 @@ button { cursor: pointer; }
 .lease-timeline article > button { width: 28px; height: 28px; display: grid; place-items: center; border: 0; border-radius: 7px; background: transparent; color: #9aa7b6; }
 .lease-timeline article > button:hover { background: #fbe8e9; color: #b13d47; }
 .lease-timeline article > button svg { width: 13px; }
-.entity-dialog { width: min(900px, calc(100vw - 2rem)); max-width: 900px; max-height: calc(100dvh - 2rem); overflow: hidden; }
-.entity-dialog > form { min-height: 0; max-height: calc(100dvh - 5rem); display: flex; flex-direction: column; }
+.entity-dialog { width: min(900px, calc(100vw - 2rem)); max-width: 900px; height: min(860px, calc(100dvh - 2rem)); max-height: calc(100dvh - 2rem); overflow: hidden; }
+.entity-dialog > form { min-height: 0; height: 100%; max-height: none; display: flex; flex-direction: column; }
 .entity-dialog .form-grid { min-height: 0; overflow-y: auto; padding-right: 8px; }
-.entity-tabs { min-height: 0; display: flex; flex-direction: column; margin-top: 16px; }
+.entity-tabs { min-height: 0; flex: 1 1 auto; display: flex; flex-direction: column; margin-top: 16px; }
 .entity-tabs-list { width: 100%; height: auto; display: flex; justify-content: flex-start; gap: 2px; overflow-x: auto; padding: 4px; border: 1px solid #dbe3ee; border-radius: 10px; background: #f3f6fa; }
 .entity-tabs-list button { flex: 0 0 auto; padding: 8px 11px; color: #60738d; font-size: 11px; }
 .entity-tabs-list button[data-state="active"] { background: white; color: #2d67a5; box-shadow: 0 1px 3px #20324a16; }
-.entity-tabs [role="tabpanel"] { min-height: 0; overflow-y: auto; }
+.entity-tabs [role="tabpanel"] { min-height: 0; flex: 1 1 auto; overflow-y: auto; }
 .related-records { display: grid; gap: 8px; padding: 18px 2px; }
 .related-records article { padding: 13px 15px; border: 1px solid #dfe6ef; border-radius: 9px; background: white; }
 .related-records article > div { min-width: 0; display: grid; gap: 5px; }
@@ -540,8 +540,8 @@ button { cursor: pointer; }
   .condo-records article { grid-template-columns: 1fr auto; }
   .condo-records article > .status-button { justify-self: start; }
   .form-grid { grid-template-columns: 1fr; }
-  .entity-dialog { width: calc(100vw - 1rem); max-height: calc(100dvh - 1rem); padding: 18px; }
-  .entity-dialog > form { max-height: calc(100dvh - 3rem); }
+  .entity-dialog { width: calc(100vw - 1rem); height: calc(100dvh - 1rem); max-height: calc(100dvh - 1rem); padding: 18px; }
+  .entity-dialog > form { max-height: none; }
   .entity-dialog [data-slot="dialog-footer"] { flex-wrap: wrap; }
   .dialog-delete { width: 100%; margin-right: 0; }
   .summary-strip { grid-template-columns: 1fr; }.summary-strip > div { border-right: 0; border-bottom: 1px solid #e5eae7; }
