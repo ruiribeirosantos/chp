@@ -374,6 +374,19 @@ button { cursor: pointer; }
 .entity-dialog { width: min(900px, calc(100vw - 2rem)); max-width: 900px; max-height: calc(100dvh - 2rem); overflow: hidden; }
 .entity-dialog > form { min-height: 0; max-height: calc(100dvh - 5rem); display: flex; flex-direction: column; }
 .entity-dialog .form-grid { min-height: 0; overflow-y: auto; padding-right: 8px; }
+.entity-tabs { min-height: 0; display: flex; flex-direction: column; margin-top: 16px; }
+.entity-tabs-list { width: 100%; height: auto; display: flex; justify-content: flex-start; gap: 2px; overflow-x: auto; padding: 4px; border: 1px solid #dbe3ee; border-radius: 10px; background: #f3f6fa; }
+.entity-tabs-list button { flex: 0 0 auto; padding: 8px 11px; color: #60738d; font-size: 11px; }
+.entity-tabs-list button[data-state="active"] { background: white; color: #2d67a5; box-shadow: 0 1px 3px #20324a16; }
+.entity-tabs [role="tabpanel"] { min-height: 0; overflow-y: auto; }
+.related-records { display: grid; gap: 8px; padding: 18px 2px; }
+.related-records article { padding: 13px 15px; border: 1px solid #dfe6ef; border-radius: 9px; background: white; }
+.related-records article > div { min-width: 0; display: grid; gap: 5px; }
+.related-records strong, .related-records a { overflow: hidden; color: #263d58; font-size: 12px; font-weight: 750; text-decoration: none; text-overflow: ellipsis; white-space: nowrap; }
+.related-records a:hover { color: #2d67a5; text-decoration: underline; }
+.related-records small { color: #7d8da2; font-size: 10px; }
+.related-empty { margin: 18px 2px; padding: 34px 20px; border: 1px dashed #cfd9e5; border-radius: 10px; color: #7d8da2; font-size: 12px; text-align: center; }
+.related-timeline { padding: 10px 4px; }
 .entity-dialog [data-slot="dialog-footer"] { flex: 0 0 auto; padding-top: 14px; border-top: 1px solid #e6ebe8; background: white; }
 .payment-register, .unified-register + .payment-register, .unified-register + .payment-register + .ledger-heading, .unified-register + .payment-register + .ledger-heading + .table-wrap { display: none; }
 .unified-register { display: grid; gap: 10px; padding-bottom: 10px; }
